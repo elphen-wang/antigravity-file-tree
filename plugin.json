@@ -1,0 +1,12 @@
+{
+  "name": "file-tree",
+  "displayName": "File Tree",
+  "version": "1.0.0",
+  "description": "Visual side-pane workbench for Antigravity: local & remote SSH file tree, interactive Jupyter Notebook (.ipynb) runner, PDF/Markdown/code preview with line selection, multi-tab PTY terminal, and Claude Code / Codex chat GUI with history.",
+  "logo": "assets/logo.svg",
+  "suggestedPrompts": [
+    "Open the File Tree explorer for my home directory",
+    "Browse a remote SSH server in the File Tree side pane",
+    "Show the File Tree for the current project workspace"
+  ]
+}
