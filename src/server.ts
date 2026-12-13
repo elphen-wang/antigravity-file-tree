@@ -523,6 +523,7 @@ const saveStateSchema = z.object({
             agentId: z.enum(["claude", "codex"]).optional(),
             sessionId: z.string().optional(),
             sessionTitle: z.string().optional(),
+            groupIdx: z.union([z.literal(0), z.literal(1)]).optional(),
           })
         ),
         primaryTabId: z.string().optional(),
@@ -533,6 +534,7 @@ const saveStateSchema = z.object({
       })
     )
     .optional(),
+  lang: z.enum(["zh", "en", "ja", "ko"]).optional(),
   previewDock: z.enum(["right", "bottom", "top", "left"]).optional(),
   termDock: z.enum(["bottom", "top", "right"]).optional(),
 });

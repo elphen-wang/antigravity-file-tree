@@ -40841,7 +40841,8 @@ function sanitizeWorkspaceSnapshots(raw) {
       ...typeof t.path === "string" ? { path: t.path } : {},
       ...t.agentId === "claude" || t.agentId === "codex" ? { agentId: t.agentId } : {},
       ...typeof t.sessionId === "string" ? { sessionId: t.sessionId } : {},
-      ...typeof t.sessionTitle === "string" ? { sessionTitle: t.sessionTitle } : {}
+      ...typeof t.sessionTitle === "string" ? { sessionTitle: t.sessionTitle } : {},
+      ...t.groupIdx === 0 || t.groupIdx === 1 ? { groupIdx: t.groupIdx } : {}
     })) : [];
     const expandedDirs = Array.isArray(obj.expandedDirs) ? obj.expandedDirs.filter((d) => typeof d === "string" && d.length > 0).slice(0, 80) : [];
     entries.push([
@@ -40882,6 +40883,7 @@ async function loadState(dataDir) {
       pythonByHost: sanitizeStringRecord(parsed.pythonByHost),
       agentPrefs: sanitizeAgentPrefs(parsed.agentPrefs),
       workspaceSnapshots: sanitizeWorkspaceSnapshots(parsed.workspaceSnapshots),
+      lang: parsed.lang && ["zh", "en", "ja", "ko"].includes(parsed.lang) ? parsed.lang : "zh",
       previewDock: parsed.previewDock && ["right", "bottom", "top", "left"].includes(parsed.previewDock) ? parsed.previewDock : void 0,
       termDock: parsed.termDock && ["bottom", "top", "right"].includes(parsed.termDock) ? parsed.termDock : void 0
     };
@@ -41285,7 +41287,8 @@ var saveStateSchema = external_exports.object({
           path: external_exports.string().optional(),
           agentId: external_exports.enum(["claude", "codex"]).optional(),
           sessionId: external_exports.string().optional(),
-          sessionTitle: external_exports.string().optional()
+          sessionTitle: external_exports.string().optional(),
+          groupIdx: external_exports.union([external_exports.literal(0), external_exports.literal(1)]).optional()
         })
       ),
       primaryTabId: external_exports.string().optional(),
@@ -41295,6 +41298,7 @@ var saveStateSchema = external_exports.object({
       updatedAtMs: external_exports.number()
     })
   ).optional(),
+  lang: external_exports.enum(["zh", "en", "ja", "ko"]).optional(),
   previewDock: external_exports.enum(["right", "bottom", "top", "left"]).optional(),
   termDock: external_exports.enum(["bottom", "top", "right"]).optional()
 });

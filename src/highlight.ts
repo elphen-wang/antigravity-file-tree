@@ -78,7 +78,7 @@ export function highlightCodeLine(rawLine: string, language?: string): string {
   // Strings first (so '#' inside strings isn't misread as comment)
   html = applyTokenRegex(
     html,
-    /\b[rRuUbBfF]{0,2}(?:&quot;&quot;&quot;.*?&quot;&quot;&quot;|&#39;&#39;&#39;.*?&#39;&#39;&#39;|&quot;(?:\\.|[^&]|&(?!quot;))*?&quot;|&#39;(?:\\.|[^&]|&(?!#39;))*?&#39;|`[^`]*`)/g,
+    /(?:\b[rRuUbBfF]{1,2})?(?:&quot;&quot;&quot;.*?&quot;&quot;&quot;|&#39;&#39;&#39;.*?&#39;&#39;&#39;|&quot;(?:\\.|[^&]|&(?!quot;))*?&quot;|&#39;(?:\\.|[^&]|&(?!#39;))*?&#39;|`[^`]*`)/g,
     "hl-str"
   );
 
@@ -118,8 +118,8 @@ export function highlightCodeLine(rawLine: string, language?: string): string {
     html = applyTokenRegex(html, /\b([A-Za-z_]\w*)(?=\s*\()/g, "hl-fn");
   }
 
-  // Numbers including scientific notation
-  html = applyTokenRegex(html, /\b0x[0-9a-fA-F]+\b|\b\d+(?:\.\d+)?(?:[eE][+-]?\d+)?\b/g, "hl-num");
+  // Numbers including scientific notation (skip numeric HTML entities like &#39;)
+  html = applyTokenRegex(html, /\b0x[0-9a-fA-F]+\b|(?<!&#)\b\d+(?:\.\d+)?(?:[eE][+-]?\d+)?\b/g, "hl-num");
 
   return html;
 }

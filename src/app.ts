@@ -14,6 +14,7 @@ import {
 } from "./highlight.js";
 import { mountPdfViewer, type PdfRenderHandle } from "./pdf-viewer.js";
 import { TerminalDrawerManager } from "./terminal-manager.js";
+import { LANG_OPTIONS, t as i18nT, type I18nKey } from "./i18n.js";
 import type {
   AgentChatBlock,
   AgentHistoryDetail,
@@ -44,6 +45,7 @@ import type {
   StagedUploadResult,
   TermDockPosition,
   TreeEntry,
+  UiLang,
   WorkspaceSnapshot,
 } from "./types.js";
 
@@ -100,7 +102,12 @@ let persisted: PersistedState = {
   pythonByHost: {},
   agentPrefs: {},
   workspaceSnapshots: {},
+  lang: "zh",
 };
+let uiLang: UiLang = "zh";
+function tr(key: I18nKey, vars?: Record<string, string>): string {
+  return i18nT(uiLang, key, vars);
+}
 let sshConfigHosts: RemoteProfile[] = [];
 let quickRoots: QuickRoot[] = [];
 
@@ -235,6 +242,9 @@ const agentSessions: Record<"claude" | "codex", AgentChatSession> = {
 };
 
 let agentAttachMenuFor: "claude" | "codex" | null = null;
+let agentSlashMenuFor: "claude" | "codex" | null = null;
+let agentModelPickerFor: "claude" | "codex" | null = null;
+let agentModelFilter = "";
 let agentUploadingFor: "claude" | "codex" | null = null;
 let pendingUploadTargetAgent: "claude" | "codex" = "claude";
 let activeCodeSelection: CodeLineSelection | null = null;
@@ -245,6 +255,7 @@ let customModelSaveTimer: number | null = null;
 interface WorkbenchTab {
   id: string;
   kind: "file" | "agent";
+  groupIdx: 0 | 1;
   title: string;
   path?: string;
   agentId?: "claude" | "codex";
@@ -259,9 +270,10 @@ let openTabs: WorkbenchTab[] = [];
 let primaryTabId: string | null = null;
 let secondaryTabId: string | null = null;
 let focusedSlot: "primary" | "secondary" = "primary";
-let wbSplitPct = 52;
+let wbSplitPct = 50;
 let activeChatAgentId: "claude" | "codex" = "claude";
 let agentPollTimer: number | null = null;
+let draggingWbTabId: string | null = null;
 
 interface FileTreeInstanceState {
   id: string;
@@ -323,6 +335,51 @@ function createEmptyAgentSession(aid: "claude" | "codex"): AgentChatSession {
 
 function getTab(id: string | null): WorkbenchTab | undefined {
   return id ? openTabs.find((t) => t.id === id) : undefined;
+}
+
+function getGroupTabs(g: 0 | 1): WorkbenchTab[] {
+  return openTabs.filter((t) => t.groupIdx === g);
+}
+
+function hasRightGroup(): boolean {
+  return openTabs.some((t) => t.groupIdx === 1);
+}
+
+function activeGroupIdx(): 0 | 1 {
+  return focusedSlot === "secondary" && hasRightGroup() ? 1 : 0;
+}
+
+function normalizeWorkbenchGroups(): void {
+  let g0 = getGroupTabs(0);
+  let g1 = getGroupTabs(1);
+
+  if (g0.length === 0 && g1.length > 0) {
+    for (const t of g1) t.groupIdx = 0;
+    primaryTabId = secondaryTabId && g1.some((t) => t.id === secondaryTabId) ? secondaryTabId : g1[0].id;
+    secondaryTabId = null;
+    focusedSlot = "primary";
+    g0 = g1;
+    g1 = [];
+  }
+
+  if (g0.length > 0) {
+    if (!primaryTabId || !g0.some((t) => t.id === primaryTabId)) {
+      primaryTabId = g0[0].id;
+    }
+  } else {
+    primaryTabId = null;
+  }
+
+  if (g1.length > 0) {
+    if (!secondaryTabId || !g1.some((t) => t.id === secondaryTabId)) {
+      secondaryTabId = g1[0].id;
+    }
+  } else {
+    secondaryTabId = null;
+    focusedSlot = "primary";
+  }
+
+  previewOpen = openTabs.length > 0;
 }
 
 function getActiveFileTab(): WorkbenchTab | undefined {
@@ -607,10 +664,16 @@ const ICONS = {
   close: `<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M4 4l8 8M12 4l-8 8"/></svg>`,
   trash: `<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M3 4.5h10M6 4.5V3h4v1.5M4.5 4.5l.6 8.5h5.8l.6-8.5"/></svg>`,
   split: `<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="2.5" width="12" height="11" rx="1.5"/><path d="M8 2.5v11"/></svg>`,
-  claude: `<svg viewBox="0 0 16 16" fill="currentColor"><path d="M8 1.2l1.2 4.3 3.7-2.5-2.1 4 4.1 1-4.1 1 2.1 4-3.7-2.5L8 14.8l-1.2-4.3-3.7 2.5 2.1-4-4.1-1 4.1-1-2.1-4 3.7 2.5L8 1.2z"/></svg>`,
-  claudeMascot: `<svg viewBox="0 0 56 44" fill="none"><rect x="10" y="6" width="36" height="24" rx="2" fill="#D97757"/><rect x="4" y="14" width="6" height="10" fill="#D97757"/><rect x="46" y="14" width="6" height="10" fill="#D97757"/><rect x="13" y="30" width="6" height="10" fill="#D97757"/><rect x="22" y="30" width="5" height="8" fill="#D97757"/><rect x="29" y="30" width="5" height="8" fill="#D97757"/><rect x="37" y="30" width="6" height="10" fill="#D97757"/><rect x="19" y="14" width="4" height="5" fill="#18181B"/><rect x="33" y="14" width="4" height="5" fill="#18181B"/></svg>`,
+  claude: `<svg viewBox="0 0 24 24" fill="currentColor"><path d="M4.709 15.955l4.72-2.647.08-.23-.08-.128H9.2l-.79-.048-2.698-.073-2.339-.097-2.266-.122-.571-.121L0 11.784l.055-.352.48-.321.686.06 1.52.103 2.278.158 1.652.097 2.449.255h.389l.055-.157-.134-.098-.103-.097-2.358-1.596-2.552-1.688-1.336-.972-.724-.491-.364-.462-.158-1.008.656-.722.881.06.225.061.893.686 1.908 1.476 2.491 1.833.365.304.145-.103.019-.073-.164-.274-1.355-2.446-1.446-2.49-.644-1.032-.17-.619a2.97 2.97 0 01-.104-.729L6.283.134 6.696 0l.996.134.42.364.62 1.414 1.002 2.229 1.555 3.03.456.898.243.832.091.255h.158V9.01l.128-1.706.237-2.095.23-2.695.08-.76.376-.91.747-.492.584.28.48.685-.067.444-.286 1.851-.559 2.903-.364 1.942h.212l.243-.242.985-1.306 1.652-2.064.73-.82.85-.904.547-.431h1.033l.76 1.129-.34 1.166-1.064 1.347-.881 1.142-1.264 1.7-.79 1.36.073.11.188-.02 2.856-.606 1.543-.28 1.841-.315.833.388.091.395-.328.807-1.969.486-2.309.462-3.439.813-.042.03.049.061 1.549.146.662.036h1.622l3.02.225.79.522.474.638-.079.485-1.215.62-1.64-.389-3.829-.91-1.312-.329h-.182v.11l1.093 1.068 2.006 1.81 2.509 2.33.127.578-.322.455-.34-.049-2.205-1.657-.851-.747-1.926-1.62h-.128v.17l.444.649 2.345 3.521.122 1.08-.17.353-.608.213-.668-.122-1.374-1.925-1.415-2.167-1.143-1.943-.14.08-.674 7.254-.316.37-.729.28-.607-.461-.322-.747.322-1.476.389-1.924.315-1.53.286-1.9.17-.632-.012-.042-.14.018-1.434 1.967-2.18 2.945-1.726 1.845-.414.164-.717-.37.067-.662.401-.589 2.388-3.036 1.44-1.882.93-1.086-.006-.158h-.055L4.132 18.56l-1.13.146-.487-.456.061-.746.231-.243 1.908-1.312-.006.006z"/></svg>`,
+  claudeMascot: `<svg width="47" height="38" viewBox="0 0 47 38" fill="none"><path d="M5.08 10.08V0.94H42.58V10.08H5.08ZM0.93 19.08V9.94H9.37V19.08H0.93ZM9.23 19.08V14.51H13.53V19.08H9.23ZM13.38 19.08V9.94H34.28V19.08H13.38ZM34.14 19.08V14.51H38.43V19.08H34.14ZM38.29 19.08V9.94H46.73V19.08H38.29ZM5.08 28.08V18.94H42.58V28.08H5.08ZM5.08 37.08V27.94H9.37V37.08H5.08ZM13.38 37.08V27.94H17.68V37.08H13.38ZM29.99 37.08V27.94H34.28V37.08H29.99ZM38.29 37.08V27.94H42.58V37.08H38.29Z" fill="#D97757"/></svg>`,
   codex: `<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"><path d="M8 1.8a3.2 3.2 0 0 1 3 2.1 3.2 3.2 0 0 1 2.8 4.4 3.2 3.2 0 0 1-1.6 4.4 3.2 3.2 0 0 1-4.2 1.5 3.2 3.2 0 0 1-4.2-1.5 3.2 3.2 0 0 1-1.6-4.4A3.2 3.2 0 0 1 5 3.9a3.2 3.2 0 0 1 3-2.1z"/><circle cx="8" cy="8" r="2.1"/></svg>`,
   codexMascot: `<svg viewBox="0 0 56 44" fill="none"><circle cx="28" cy="22" r="16" stroke="#10A37F" stroke-width="3.2"/><path d="M22 17l-5 5 5 5M34 17l5 5-5 5M30 14l-4 16" stroke="#10A37F" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg>`,
+  ccHistory: `<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="8" r="5.8"/><path d="M8 4.6V8l2.3 1.5"/></svg>`,
+  ccNewChat: `<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 8a5.5 5.5 0 1 1 2.2 4.4L2.5 13.5l.7-2.4A5.4 5.4 0 0 1 2.5 8z"/><path d="M8 5.6v4.8M5.6 8h4.8"/></svg>`,
+  ccSlash: `<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"><rect x="2.2" y="2.2" width="11.6" height="11.6" rx="2.6"/><path d="M6.6 11L9.4 5"/></svg>`,
+  ccBolt: `<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M9 1.8L3.8 8.8h4L7 14.2l5.2-7h-4L9 1.8z"/></svg>`,
+  ccSend: `<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 12.6V3.4M4.2 7L8 3.2 11.8 7"/></svg>`,
+  ccPlus: `<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M8 3.2v9.6M3.2 8h9.6"/></svg>`,
 };
 
 function getNodeIcon(entry: { name: string; isDir: boolean; type?: string }, expanded = false): string {
@@ -749,6 +812,7 @@ function captureWorkspaceSnapshot(): WorkspaceSnapshot | null {
         kind: "agent",
         title: t.title,
         agentId: t.agentId,
+        groupIdx: t.groupIdx,
         ...(s.sessionId ? { sessionId: s.sessionId } : {}),
         ...(s.title ? { sessionTitle: s.title } : {}),
       };
@@ -757,6 +821,7 @@ function captureWorkspaceSnapshot(): WorkspaceSnapshot | null {
       kind: "file",
       title: t.title,
       path: t.path,
+      groupIdx: t.groupIdx,
     };
   });
   return {
@@ -844,12 +909,21 @@ async function restoreWorkspaceSnapshot(targetKey?: string): Promise<boolean> {
     const historyLoads: Array<Promise<void>> = [];
 
     for (const st of savedTabs) {
+      const gIdx: 0 | 1 =
+        st.groupIdx === 1 ||
+        (st.groupIdx === undefined &&
+          snap.secondaryTabId &&
+          ((st.kind === "file" && `file:${st.path}` === snap.secondaryTabId) ||
+            (st.kind === "agent" && `agent:${st.agentId}` === snap.secondaryTabId)))
+          ? 1
+          : 0;
       if (st.kind === "file" && st.path) {
         const fp = st.path;
-        const tabId = `file:${fp}`;
+        const tabId = gIdx === 1 && openTabs.some((x) => x.id === `file:${fp}`) ? `file:${fp}#g1` : `file:${fp}`;
         const tab: WorkbenchTab = {
           id: tabId,
           kind: "file",
+          groupIdx: gIdx,
           title: st.title || fp.split("/").filter(Boolean).pop() || fp,
           path: fp,
           fileLoading: true,
@@ -886,6 +960,7 @@ async function restoreWorkspaceSnapshot(targetKey?: string): Promise<boolean> {
           openTabs.push({
             id: tabId,
             kind: "agent",
+            groupIdx: gIdx,
             agentId: aid,
             title: aid === "claude" ? "Claude Code" : "Codex",
           });
@@ -924,17 +999,9 @@ async function restoreWorkspaceSnapshot(targetKey?: string): Promise<boolean> {
     }
 
     if (openTabs.length > 0) {
-      previewOpen = true;
-      primaryTabId =
-        snap.primaryTabId && openTabs.some((t) => t.id === snap.primaryTabId)
-          ? snap.primaryTabId
-          : openTabs[0].id;
-      secondaryTabId =
-        snap.secondaryTabId &&
-        snap.secondaryTabId !== primaryTabId &&
-        openTabs.some((t) => t.id === snap.secondaryTabId)
-          ? snap.secondaryTabId
-          : null;
+      primaryTabId = snap.primaryTabId || null;
+      secondaryTabId = snap.secondaryTabId || null;
+      normalizeWorkbenchGroups();
       focusedSlot = "primary";
     } else {
       previewOpen = false;
@@ -984,10 +1051,10 @@ function makeInstanceLabel(inst: {
       const dir = inst.rootPath.split("/").filter(Boolean).pop() || "~";
       return `${inst.activeRemote.host}:${dir}`;
     }
-    return "首页 / 收藏";
+    return tr("homeFavLabel");
   }
-  const dir = inst.rootPath ? inst.rootPath.split("/").filter(Boolean).pop() || inst.rootPath : "本地";
-  return `本地:${dir}`;
+  const dir = inst.rootPath ? inst.rootPath.split("/").filter(Boolean).pop() || inst.rootPath : tr("local");
+  return `${tr("local")}:${dir}`;
 }
 
 function snapshotLiveGlobalsToInstance(id: string): FileTreeInstanceState {
@@ -1529,28 +1596,40 @@ function renderInstanceBar(): void {
 
   const recallOtherWin = !detachedState ? remoteStandaloneWindows[0] : undefined;
 
+  const langSelectHtml = `
+    <select id="ft-lang-select" class="ft-lang-select" title="${escapeHtml(tr("langTip"))}">
+      ${LANG_OPTIONS.map(
+        (l) =>
+          `<option value="${l.id}" ${uiLang === l.id ? "selected" : ""}>🌐 ${escapeHtml(
+            l.short
+          )}</option>`
+      ).join("")}
+    </select>
+  `;
+
   const rightHtml = IS_STANDALONE
     ? `
-      <button class="btn btn-xs btn-primary" data-action="ft-dock-back" title="关闭独立窗口并将工作区原地放回 Antigravity">↙ 放回 Antigravity</button>
+      ${langSelectHtml}
+      <button class="btn btn-xs btn-primary" data-action="ft-dock-back" title="${escapeHtml(tr("dockBack"))}">↙ ${escapeHtml(tr("dockBack"))}</button>
     `
     : detachedState
     ? `
+      ${langSelectHtml}
       <button class="btn btn-xs btn-primary" data-action="ft-recall-detached" data-win-id="${escapeHtml(
         detachedState.windowId
-      )}" title="关闭独立窗口并原地收回工作区">↙ 放回原地</button>
-      <button class="btn btn-xs" data-action="ft-open-home-here" title="在此处打开其他工作区">+ 打开其他</button>
+      )}">↙ ${escapeHtml(tr("recallHere"))}</button>
+      <button class="btn btn-xs" data-action="ft-open-home-here">${escapeHtml(tr("openOtherHere"))}</button>
     `
     : `
+      ${langSelectHtml}
       ${
         recallOtherWin
           ? `<button class="btn btn-xs btn-success" data-action="ft-recall-detached" data-win-id="${escapeHtml(
               recallOtherWin.windowId
-            )}" data-ws-key="${escapeHtml(recallOtherWin.wsKey)}" title="关闭独立窗口「${escapeHtml(
-              recallOtherWin.label
-            )}」并原地放回标签栏">↙ 收回 (${remoteStandaloneWindows.length})</button>`
+            )}" data-ws-key="${escapeHtml(recallOtherWin.wsKey)}">↙ ${escapeHtml(tr("recall"))} (${remoteStandaloneWindows.length})</button>`
           : ""
       }
-      <button class="btn btn-xs" data-action="ft-popout-window" title="将当前 File Tree 标签独立弹出并原地关闭">↗ 独立窗口</button>
+      <button class="btn btn-xs" data-action="ft-popout-window" title="${escapeHtml(tr("popout"))}">↗ ${escapeHtml(tr("popout"))}</button>
     `;
 
   bar.innerHTML = `
@@ -1936,10 +2015,21 @@ async function launchCodingAgentTerminal(agentId: "claude" | "codex"): Promise<v
 function formatRelativeTime(ms: number): string {
   if (!ms || ms <= 0) return "";
   const diffSec = Math.floor((Date.now() - ms) / 1000);
-  if (diffSec < 60) return "刚刚";
-  if (diffSec < 3600) return `${Math.floor(diffSec / 60)}分钟前`;
-  if (diffSec < 86400) return `${Math.floor(diffSec / 3600)}小时前`;
-  if (diffSec < 86400 * 7) return `${Math.floor(diffSec / 86400)}天前`;
+  if (diffSec < 60) {
+    return uiLang === "en" ? "just now" : uiLang === "ja" ? "たった今" : uiLang === "ko" ? "방금" : "刚刚";
+  }
+  if (diffSec < 3600) {
+    const m = Math.floor(diffSec / 60);
+    return uiLang === "en" ? `${m}m ago` : uiLang === "ja" ? `${m}分前` : uiLang === "ko" ? `${m}분 전` : `${m}分钟前`;
+  }
+  if (diffSec < 86400) {
+    const h = Math.floor(diffSec / 3600);
+    return uiLang === "en" ? `${h}h ago` : uiLang === "ja" ? `${h}時間前` : uiLang === "ko" ? `${h}시간 전` : `${h}小时前`;
+  }
+  if (diffSec < 86400 * 7) {
+    const d = Math.floor(diffSec / 86400);
+    return uiLang === "en" ? `${d}d ago` : uiLang === "ja" ? `${d}日前` : uiLang === "ko" ? `${d}일 전` : `${d}天前`;
+  }
   const d = new Date(ms);
   const mm = String(d.getMonth() + 1).padStart(2, "0");
   const dd = String(d.getDate()).padStart(2, "0");
@@ -2015,9 +2105,7 @@ async function loadAgentHistorySession(
     st.open = false;
     renderPreview();
     scheduleSaveWorkspaceSnapshot();
-    showToast(
-      `已加载历史对话${detail.truncated ? "（最近 120 条）" : ""}，可直接继续追问`
-    );
+    showToast(tr("historyLoaded"));
   } catch (err) {
     st.error = err instanceof Error ? err.message : String(err);
     showToast(`加载历史失败：${st.error}`);
@@ -2039,31 +2127,35 @@ function openAgentChatGui(agentId: "claude" | "codex", inSecondarySplit = false)
   }
 
   const tabId = `agent:${agentId}`;
-  if (!openTabs.some((t) => t.id === tabId)) {
-    openTabs.push({
+  const targetGroup: 0 | 1 =
+    inSecondarySplit && getGroupTabs(0).some((t) => t.id !== tabId)
+      ? 1
+      : activeGroupIdx();
+
+  let tab = getTab(tabId);
+  if (!tab) {
+    tab = {
       id: tabId,
       kind: "agent",
+      groupIdx: targetGroup,
       agentId,
       title: agentId === "claude" ? "Claude Code" : "Codex",
-    });
+    };
+    openTabs.push(tab);
+  } else if (inSecondarySplit && getGroupTabs(0).some((t) => t.id !== tabId)) {
+    tab.groupIdx = 1;
   }
 
   activeChatAgentId = agentId;
   previewOpen = true;
-
-  if (inSecondarySplit && primaryTabId && primaryTabId !== tabId) {
-    secondaryTabId = tabId;
+  if (tab.groupIdx === 1) {
+    secondaryTabId = tab.id;
     focusedSlot = "secondary";
-  } else if (secondaryTabId === tabId) {
-    focusedSlot = "secondary";
-  } else if (primaryTabId === tabId) {
-    focusedSlot = "primary";
-  } else if (secondaryTabId && focusedSlot === "secondary") {
-    secondaryTabId = tabId;
   } else {
-    primaryTabId = tabId;
+    primaryTabId = tab.id;
     focusedSlot = "primary";
   }
+  normalizeWorkbenchGroups();
 
   const sess = agentSessions[agentId];
   const activeFile = getActiveFileTab();
@@ -2100,39 +2192,26 @@ function activateWorkbenchTab(tabId: string, targetSlot?: "primary" | "secondary
   if (!tab) return;
 
   if (targetSlot === "secondary") {
-    if (!primaryTabId) {
-      primaryTabId = tabId;
-      focusedSlot = "primary";
-    } else if (primaryTabId === tabId) {
-      const other = openTabs.find((t) => t.id !== tabId);
-      if (other) primaryTabId = other.id;
-      secondaryTabId = tabId;
-      focusedSlot = "secondary";
-    } else {
-      secondaryTabId = tabId;
-      focusedSlot = "secondary";
-    }
-  } else if (targetSlot === "primary") {
-    primaryTabId = tabId;
-    if (secondaryTabId === tabId) secondaryTabId = null;
-    focusedSlot = "primary";
+    moveWorkbenchTab(tabId, 1);
+    return;
+  }
+  if (targetSlot === "primary") {
+    moveWorkbenchTab(tabId, 0);
+    return;
+  }
+
+  if (tab.groupIdx === 1) {
+    secondaryTabId = tab.id;
+    focusedSlot = "secondary";
   } else {
-    if (secondaryTabId === tabId) {
-      focusedSlot = "secondary";
-    } else if (primaryTabId === tabId) {
-      focusedSlot = "primary";
-    } else if (secondaryTabId && focusedSlot === "secondary") {
-      secondaryTabId = tabId;
-    } else {
-      primaryTabId = tabId;
-      focusedSlot = "primary";
-    }
+    primaryTabId = tab.id;
+    focusedSlot = "primary";
   }
 
   if (tab.kind === "agent" && tab.agentId) {
     activeChatAgentId = tab.agentId;
   }
-  previewOpen = true;
+  normalizeWorkbenchGroups();
   syncLegacyFileAliases();
   syncWorkspaceLayout();
   renderTreeHeaderAndFooter();
@@ -2143,21 +2222,161 @@ function activateWorkbenchTab(tabId: string, targetSlot?: "primary" | "secondary
 function closeWorkbenchTab(tabId: string): void {
   const idx = openTabs.findIndex((t) => t.id === tabId);
   if (idx === -1) return;
+  const removed = openTabs[idx];
   openTabs.splice(idx, 1);
 
-  if (primaryTabId === tabId) {
-    const next = openTabs.find((t) => t.id !== secondaryTabId) || openTabs[0] || null;
-    primaryTabId = next ? next.id : null;
-    if (secondaryTabId === primaryTabId) secondaryTabId = null;
+  if (removed.groupIdx === 0 && primaryTabId === tabId) {
+    const g0 = getGroupTabs(0);
+    primaryTabId = g0[Math.min(idx, g0.length - 1)]?.id || g0[0]?.id || null;
   }
-  if (secondaryTabId === tabId) {
-    secondaryTabId = null;
-    focusedSlot = "primary";
+  if (removed.groupIdx === 1 && secondaryTabId === tabId) {
+    const g1 = getGroupTabs(1);
+    secondaryTabId = g1[0]?.id || null;
   }
 
   if (openTabs.length === 0) {
     clearPreviewState();
   } else {
+    normalizeWorkbenchGroups();
+    syncLegacyFileAliases();
+  }
+  syncWorkspaceLayout();
+  renderTreeHeaderAndFooter();
+  renderPreview();
+  scheduleSaveWorkspaceSnapshot();
+}
+
+function moveWorkbenchTab(
+  dragTabId: string,
+  targetGroup: 0 | 1,
+  targetTabId?: string,
+  placeAfter = false
+): void {
+  const curIdx = openTabs.findIndex((t) => t.id === dragTabId);
+  if (curIdx === -1) return;
+  const tab = openTabs[curIdx];
+
+  // If moving the ONLY tab in Group 0 to Group 1 (splitting a single file tab) -> clone file view into Group 1
+  if (targetGroup === 1 && tab.groupIdx === 0 && getGroupTabs(0).length === 1 && !hasRightGroup()) {
+    if (tab.kind === "file" && tab.path) {
+      const cloneId = `file:${tab.path}#g1`;
+      openTabs.push({
+        ...tab,
+        id: cloneId,
+        groupIdx: 1,
+      });
+      secondaryTabId = cloneId;
+      focusedSlot = "secondary";
+      normalizeWorkbenchGroups();
+      syncLegacyFileAliases();
+      renderPreview();
+      scheduleSaveWorkspaceSnapshot();
+      return;
+    }
+    showToast("请先再打开一个文件，即可拖动或拆分到右侧分屏");
+    return;
+  }
+
+  // Remove from current position and re-insert cleanly
+  openTabs.splice(curIdx, 1);
+  tab.groupIdx = targetGroup;
+
+  if (targetTabId && targetTabId !== dragTabId) {
+    const tIdx = openTabs.findIndex((t) => t.id === targetTabId);
+    if (tIdx >= 0) {
+      openTabs.splice(placeAfter ? tIdx + 1 : tIdx, 0, tab);
+    } else {
+      openTabs.push(tab);
+    }
+  } else {
+    openTabs.push(tab);
+  }
+
+  if (targetGroup === 1) {
+    secondaryTabId = tab.id;
+    focusedSlot = "secondary";
+  } else {
+    primaryTabId = tab.id;
+    focusedSlot = "primary";
+  }
+
+  if (tab.kind === "agent" && tab.agentId) activeChatAgentId = tab.agentId;
+  normalizeWorkbenchGroups();
+  syncLegacyFileAliases();
+  renderPreview();
+  scheduleSaveWorkspaceSnapshot();
+}
+
+function splitEditorGroupRight(fromGroup: 0 | 1): void {
+  // VS Code Split Editor Right: NEVER auto-opens Claude Code!
+  if (fromGroup === 1) {
+    // Merge right group's tabs back into left group (deduplicating split file clones)
+    const rightTabs = getGroupTabs(1);
+    for (const rt of rightTabs) {
+      const isDuplicateClone =
+        rt.kind === "file" &&
+        rt.path &&
+        getGroupTabs(0).some((lt) => lt.kind === "file" && lt.path === rt.path);
+      if (isDuplicateClone) {
+        const i = openTabs.findIndex((x) => x.id === rt.id);
+        if (i >= 0) openTabs.splice(i, 1);
+      } else {
+        rt.groupIdx = 0;
+        if (rt.id.endsWith("#g1")) rt.id = rt.id.slice(0, -3);
+      }
+    }
+    secondaryTabId = null;
+    focusedSlot = "primary";
+    normalizeWorkbenchGroups();
+    syncLegacyFileAliases();
+    renderPreview();
+    scheduleSaveWorkspaceSnapshot();
+    return;
+  }
+
+  // Splitting from Group 0 -> right group
+  const curTab = getTab(primaryTabId) || getGroupTabs(0)[0];
+  if (!curTab) return;
+
+  if (curTab.kind === "file" && curTab.path) {
+    // VS Code behavior: split the active file to the right group (even if only 1 tab is open!)
+    const existingRight = getGroupTabs(1).find((t) => t.kind === "file" && t.path === curTab.path);
+    if (existingRight) {
+      secondaryTabId = existingRight.id;
+      focusedSlot = "secondary";
+    } else {
+      const cloneId = openTabs.some((t) => t.id === `file:${curTab.path}#g1`)
+        ? `file:${curTab.path}#g1-${Date.now()}`
+        : `file:${curTab.path}#g1`;
+      openTabs.push({
+        ...curTab,
+        id: cloneId,
+        groupIdx: 1,
+      });
+      secondaryTabId = cloneId;
+      focusedSlot = "secondary";
+    }
+    normalizeWorkbenchGroups();
+    syncLegacyFileAliases();
+    renderPreview();
+    scheduleSaveWorkspaceSnapshot();
+    return;
+  }
+
+  // Active tab is an Agent tab: if Group 0 has another tab, move this tab to Group 1
+  if (getGroupTabs(0).length > 1) {
+    moveWorkbenchTab(curTab.id, 1);
+    return;
+  }
+  showToast("再打开一个文件即可拆分到右侧并排显示");
+}
+
+function closeEditorGroup(groupIdx: 0 | 1): void {
+  openTabs = openTabs.filter((t) => t.groupIdx !== groupIdx);
+  if (openTabs.length === 0) {
+    clearPreviewState();
+  } else {
+    normalizeWorkbenchGroups();
     syncLegacyFileAliases();
   }
   syncWorkspaceLayout();
@@ -2167,33 +2386,11 @@ function closeWorkbenchTab(tabId: string): void {
 }
 
 function toggleWorkbenchSplit(): void {
-  if (secondaryTabId) {
-    secondaryTabId = null;
-    focusedSlot = "primary";
-    syncLegacyFileAliases();
-    renderPreview();
-    scheduleSaveWorkspaceSnapshot();
-    return;
+  if (hasRightGroup()) {
+    splitEditorGroupRight(1);
+  } else {
+    splitEditorGroupRight(0);
   }
-  const other = openTabs.find((t) => t.id !== primaryTabId);
-  if (other) {
-    secondaryTabId = other.id;
-    focusedSlot = "secondary";
-    if (other.kind === "agent" && other.agentId) activeChatAgentId = other.agentId;
-    syncLegacyFileAliases();
-    renderPreview();
-    scheduleSaveWorkspaceSnapshot();
-    return;
-  }
-  const current = getTab(primaryTabId);
-  const firstAgent = detectedAgents.find(
-    (a) => a.installed && (current?.kind !== "agent" || current.agentId !== a.id)
-  );
-  if (firstAgent) {
-    openAgentChatGui(firstAgent.id, true);
-    return;
-  }
-  showToast("再打开一个文件或 Claude/Codex 对话即可分屏并排显示");
 }
 
 function isAgentVisibleInWorkbench(agentId: "claude" | "codex"): boolean {
@@ -2508,6 +2705,9 @@ function applyInitPayload(payload: AppInitPayload): void {
     };
     if (persisted.previewDock) previewDock = persisted.previewDock;
     if (persisted.termDock) termDock = persisted.termDock;
+    if (persisted.lang && ["zh", "en", "ja", "ko"].includes(persisted.lang)) {
+      uiLang = persisted.lang;
+    }
   }
   sshConfigHosts = payload.sshConfigHosts || [];
   quickRoots = payload.quickRoots || [];
@@ -2977,11 +3177,13 @@ async function openJupyterInBrowser(): Promise<void> {
 
 async function openPreview(filePath: string): Promise<void> {
   selectedPath = filePath;
-  const tabId = `file:${filePath}`;
-  const existing = getTab(tabId);
+  const targetGroup = activeGroupIdx();
+  const existingInGroup = getGroupTabs(targetGroup).find(
+    (t) => t.kind === "file" && t.path === filePath
+  );
 
-  if (existing && existing.fileData) {
-    activateWorkbenchTab(tabId);
+  if (existingInGroup && existingInGroup.fileData) {
+    activateWorkbenchTab(existingInGroup.id);
     renderTree();
     return;
   }
@@ -2992,14 +3194,31 @@ async function openPreview(filePath: string): Promise<void> {
   }
 
   const baseName = filePath.split("/").filter(Boolean).pop() || filePath;
-  let tab = existing;
+  const existingOther = openTabs.find((t) => t.kind === "file" && t.path === filePath && t.fileData);
+  const baseId = `file:${filePath}`;
+  const tabId =
+    targetGroup === 1 && openTabs.some((t) => t.id === baseId)
+      ? openTabs.some((t) => t.id === `${baseId}#g1`)
+        ? `${baseId}#g1-${Date.now()}`
+        : `${baseId}#g1`
+      : baseId;
+
+  let tab = existingInGroup;
   if (!tab) {
     tab = {
       id: tabId,
       kind: "file",
+      groupIdx: targetGroup,
       title: baseName,
       path: filePath,
-      fileLoading: true,
+      fileLoading: !existingOther,
+      ...(existingOther
+        ? {
+            fileData: existingOther.fileData,
+            nbDoc: existingOther.nbDoc,
+            nbDirty: existingOther.nbDirty,
+          }
+        : {}),
     };
     openTabs.push(tab);
   } else {
@@ -3008,11 +3227,22 @@ async function openPreview(filePath: string): Promise<void> {
   }
 
   previewOpen = true;
-  if (secondaryTabId && focusedSlot === "secondary") {
-    secondaryTabId = tabId;
+  if (targetGroup === 1) {
+    secondaryTabId = tab.id;
+    focusedSlot = "secondary";
   } else {
-    primaryTabId = tabId;
+    primaryTabId = tab.id;
     focusedSlot = "primary";
+  }
+  normalizeWorkbenchGroups();
+
+  if (existingOther) {
+    syncLegacyFileAliases();
+    renderTree();
+    syncWorkspaceLayout();
+    renderPreview();
+    scheduleSaveWorkspaceSnapshot();
+    return;
   }
 
   activeNbCellIdx = 0;
@@ -4077,8 +4307,8 @@ function renderTreeHeaderAndFooter(): void {
   headerSlot.innerHTML = `
     <div class="compact-row">
       <div class="mode-switch">
-        <button class="mode-btn ${mode === "local" ? "active" : ""}" data-action="mode-local">本地</button>
-        <button class="mode-btn ${mode === "remote" ? "active" : ""}" data-action="mode-remote">SSH</button>
+        <button class="mode-btn ${mode === "local" ? "active" : ""}" data-action="mode-local">${escapeHtml(tr("local"))}</button>
+        <button class="mode-btn ${mode === "remote" ? "active" : ""}" data-action="mode-remote">${escapeHtml(tr("ssh"))}</button>
       </div>
       ${
         mode === "remote"
@@ -4107,10 +4337,10 @@ function renderTreeHeaderAndFooter(): void {
           remoteConnected
             ? `<button class="btn btn-xs btn-danger" data-action="disconnect-ssh" ${
                 remoteDisconnecting ? "disabled" : ""
-              } title="主动断开 SSH 连接">断开</button>`
+              }>${escapeHtml(remoteDisconnecting ? tr("disconnecting") : tr("disconnect"))}</button>`
             : `<button class="btn btn-xs btn-success" data-action="connect-ssh" ${
                 remoteConnecting || (!selProfile && !activeRemote) ? "disabled" : ""
-              }>连接</button>`
+              }>${escapeHtml(remoteConnecting ? tr("connecting") : tr("connect"))}</button>`
         }
         <button class="icon-btn ${activeTreePopover === "ssh-form" ? "active" : ""}" data-action="toggle-ssh-form" title="添加 SSH 主机">+</button>
         ${
@@ -4163,7 +4393,7 @@ function renderTreeHeaderAndFooter(): void {
         <span class="search-icon">${ICONS.search}</span>
         <input id="ft-search-input" class="text-input" value="${escapeHtml(
           filterText
-        )}" placeholder="筛选目录 / Enter 深搜" ${
+        )}" placeholder="${escapeHtml(tr("searchPlaceholder"))}" ${
     mode === "remote" && !remoteConnected ? "disabled" : ""
   } />
         ${
@@ -4205,8 +4435,8 @@ function renderTreeHeaderAndFooter(): void {
     mode === "remote"
       ? remoteConnected && activeRemote
         ? `SSH · ${escapeHtml(activeRemote.host)}`
-        : "SSH 未连接"
-      : "本地"
+        : escapeHtml(tr("sshDisconnected"))
+      : escapeHtml(tr("local"))
   }</span>
       <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${escapeHtml(
         rootPath
@@ -4214,8 +4444,10 @@ function renderTreeHeaderAndFooter(): void {
     </span>
     <span style="flex-shrink:0">${
       mode === "remote" && !remoteConnected
-        ? "手动连接"
-        : `${totalRootCount} 项${termCount > 0 ? ` · ${termCount} 终端` : ""}`
+        ? escapeHtml(tr("manualConnect"))
+        : `${escapeHtml(tr("itemsCount", { n: String(totalRootCount) }))}${
+            termCount > 0 ? ` · ${escapeHtml(tr("terminalUnit", { n: String(termCount) }))}` : ""
+          }`
     }</span>
   `;
 
@@ -4403,8 +4635,7 @@ function renderHomeFavoritesHtml(): string {
           ? `
         <div>
           <div class="home-section-head">
-            <span>★ 我的收藏与快捷直达 (${cards.length})</span>
-            <span style="font-weight:400;color:var(--fg-3)">点击自动连接并进入</span>
+            <span>★ ${escapeHtml(tr("favTitle"))} (${cards.length})</span>
           </div>
           <div class="home-fav-grid">${cards.join("")}</div>
         </div>
@@ -4642,24 +4873,24 @@ function renderNotebookStickySubbar(): string {
       <div class="subbar-group">
         <button class="btn btn-xs btn-primary" data-action="nb-run-current" ${
           busy || !canRunCurrent ? "disabled" : ""
-        } title="运行当前选中单元格 (#${activeNbCellIdx + 1})">▶ 当前</button>
+        }>${escapeHtml(tr("nbRunCurrent"))}</button>
         <button class="btn btn-xs" data-action="nb-run-from-here" ${
           busy ? "disabled" : ""
-        } title="从当前单元格 (#${activeNbCellIdx + 1}) 运行至末尾">▶↓ 自此</button>
+        }>${escapeHtml(tr("nbRunFromHere"))}</button>
         <button class="btn btn-xs" data-action="nb-run-all" ${
           busy ? "disabled" : ""
-        } title="从头到尾运行全部代码单元">▶▶ 全部</button>
+        }>${escapeHtml(tr("nbRunAll"))}</button>
         <button class="btn btn-xs" data-action="nb-run-above" ${
           busy || activeNbCellIdx <= 0 ? "disabled" : ""
-        } title="运行当前单元格之前的所有代码单元">↑▶ 以上</button>
+        }>${escapeHtml(tr("nbRunAbove"))}</button>
       </div>
       <div class="subbar-group">
-        <button class="btn btn-xs" data-action="nb-add-code" title="在当前单元下方插入代码单元">+ 代码</button>
-        <button class="btn btn-xs" data-action="nb-add-md" title="在当前单元下方插入 Markdown 单元">+ MD</button>
-        <button class="btn btn-xs" data-action="nb-restart" title="重启内核清空变量">↻ 重启</button>
+        <button class="btn btn-xs" data-action="nb-add-code">${escapeHtml(tr("nbAddCode"))}</button>
+        <button class="btn btn-xs" data-action="nb-add-md">${escapeHtml(tr("nbAddMd"))}</button>
+        <button class="btn btn-xs" data-action="nb-restart">${escapeHtml(tr("nbRestart"))}</button>
         <button class="btn btn-xs ${nbDirty ? "btn-success" : ""}" data-action="nb-save" ${
     nbSaving ? "disabled" : ""
-  }>${nbSaving ? "…" : nbDirty ? "💾 保存*" : "💾 保存"}</button>
+  }>${nbSaving ? "…" : nbDirty ? `${escapeHtml(tr("nbSave"))}*` : escapeHtml(tr("nbSave"))}</button>
       </div>
     </div>
   `;
@@ -4749,9 +4980,9 @@ function renderNotebookCellsHtml(): string {
           footTimingHtml = `
             <div class="nb-cell-foot running">
               <span class="spinner" style="width:9px;height:9px"></span>
-              <span>运行时间 ${escapeHtml(startClock)} ~ 进行中</span>
+              <span>${escapeHtml(tr("nbRunTime"))} ${escapeHtml(startClock)} ~ ${escapeHtml(tr("nbRunning"))}</span>
               <span class="nb-foot-sep">·</span>
-              <span>已耗时 <strong data-nb-live-dur="${idx}">${liveStr}</strong></span>
+              <span>${escapeHtml(tr("nbElapsed"))} <strong data-nb-live-dur="${idx}">${liveStr}</strong></span>
             </div>
           `;
         } else if (timing && timing.durationMs !== undefined) {
@@ -4766,9 +4997,9 @@ function renderNotebookCellsHtml(): string {
           footTimingHtml = `
             <div class="nb-cell-foot ${timing.hasError ? "err" : "ok"}">
               <span class="nb-foot-status">${timing.hasError ? "✗" : "✓"}</span>
-              <span>运行时间 ${escapeHtml(timeRange || "-")}</span>
+              <span>${escapeHtml(tr("nbRunTime"))} ${escapeHtml(timeRange || "-")}</span>
               <span class="nb-foot-sep">·</span>
-              <span>耗时 <strong>${escapeHtml(durStr)}</strong></span>
+              <span>${escapeHtml(tr("nbDuration"))} <strong>${escapeHtml(durStr)}</strong></span>
             </div>
           `;
         }
@@ -4836,45 +5067,60 @@ function renderNotebookCellsHtml(): string {
   `;
 }
 
+function cycleAgentPermissionMode(agentId: "claude" | "codex"): void {
+  const sess = agentSessions[agentId];
+  const order =
+    agentId === "claude"
+      ? ["acceptEdits", "plan", "default", "bypassPermissions"]
+      : ["workspace-write", "read-only", "danger-full-access"];
+  const idx = order.indexOf(sess.permissionMode);
+  sess.permissionMode = order[(idx + 1) % order.length];
+  persistAgentPrefs(agentId);
+  renderPreview();
+  const labelMap: Record<string, string> = {
+    acceptEdits: tr("modeAccept"),
+    plan: tr("modePlan"),
+    default: tr("modeAsk"),
+    bypassPermissions: tr("modeBypass"),
+    "workspace-write": tr("modeWsWrite"),
+    "read-only": tr("modeReadOnly"),
+    "danger-full-access": tr("modeFullAccess"),
+  };
+  showToast(`${agentId === "claude" ? "Claude Code" : "Codex"}: ${labelMap[sess.permissionMode] || sess.permissionMode}`);
+}
+
 function renderAgentMessagesInner(agentId: "claude" | "codex"): string {
   const sess = agentSessions[agentId];
   const isClaude = agentId === "claude";
   const brandName = isClaude ? "Claude Code" : "Codex";
-  const hostLabel = mode === "remote" && activeRemote ? `Remote ${activeRemote.host}` : "Local";
 
   if (sess.messages.length === 0) {
     const hist = agentHistory[agentId];
-    const recentList = hist.sessions.slice(0, 5);
+    const recentList = hist.sessions.slice(0, 4);
     const recentHtml =
       hist.loading && recentList.length === 0
-        ? `<div class="agent-recent-box"><div class="agent-recent-head"><span>🕒 正在读取历史对话…</span><span class="spinner" style="width:10px;height:10px"></span></div></div>`
+        ? `<div class="cc-recent-wrap"><div class="cc-recent-head"><span>${escapeHtml(tr("recentHistory"))}</span><span class="spinner" style="width:10px;height:10px"></span></div></div>`
         : recentList.length > 0
         ? `
-          <div class="agent-recent-box">
-            <div class="agent-recent-head">
-              <span>🕒 最近历史对话（共 ${hist.sessions.length} 条）</span>
-              <button class="btn btn-xs" data-action="agent-toggle-history" data-agent-id="${agentId}">查看全部</button>
+          <div class="cc-recent-wrap">
+            <div class="cc-recent-head">
+              <span>${escapeHtml(tr("recentHistory"))}</span>
+              <button class="cc-link-btn" data-action="agent-toggle-history" data-agent-id="${agentId}">${escapeHtml(tr("viewAll"))} (${hist.sessions.length})</button>
             </div>
-            <div class="agent-recent-list">
+            <div class="cc-recent-list">
               ${recentList
                 .map((h) => {
-                  const dirShort = h.cwd ? h.cwd.split("/").filter(Boolean).slice(-2).join("/") : "";
                   const isBusy = hist.loadingSessionId === h.sessionId;
                   return `
-                    <button class="agent-hist-item" data-action="agent-load-history" data-agent-id="${agentId}" data-session-id="${escapeHtml(
+                    <button class="cc-recent-row" data-action="agent-load-history" data-agent-id="${agentId}" data-session-id="${escapeHtml(
                     h.sessionId
                   )}" data-file-path="${escapeHtml(h.filePath || "")}" title="${escapeHtml(
                     `${h.title}\n${h.cwd || ""}`
                   )}">
-                      <div class="agent-hist-title">${
+                      <span class="cc-recent-title">${
                         isBusy ? `<span class="spinner" style="width:10px;height:10px"></span> ` : ""
-                      }${escapeHtml(h.title)}</div>
-                      <div class="agent-hist-meta">
-                        ${h.matchesCwd ? `<span class="badge local">当前目录</span>` : ""}
-                        ${dirShort ? `<span>${escapeHtml(dirShort)}</span>` : ""}
-                        ${h.model ? `<span>${escapeHtml(h.model)}</span>` : ""}
-                        <span>${escapeHtml(formatRelativeTime(h.updatedAtMs))}</span>
-                      </div>
+                      }${escapeHtml(h.title)}</span>
+                      <span class="cc-recent-time">${escapeHtml(formatRelativeTime(h.updatedAtMs))}</span>
                     </button>
                   `;
                 })
@@ -4885,34 +5131,26 @@ function renderAgentMessagesInner(agentId: "claude" | "codex"): string {
         : "";
 
     return `
-      <div class="agent-welcome">
-        <div class="agent-brand-row ${agentId}">
-          <span style="width:20px;height:20px;display:inline-flex;color:${
-            isClaude ? "#d97757" : "#10a37f"
-          }">${isClaude ? ICONS.claude : ICONS.codex}</span>
+      <div class="cc-welcome">
+        <div class="cc-brand-row ${agentId}">
+          <span class="cc-brand-icon ${agentId}">${isClaude ? ICONS.claude : ICONS.codex}</span>
           <span>${brandName}</span>
         </div>
-        <div class="agent-mascot">${isClaude ? ICONS.claudeMascot : ICONS.codexMascot}</div>
-        <div class="agent-welcome-sub">
-          当前目录 <code>${escapeHtml(rootPath || "~")}</code>（${escapeHtml(hostLabel)}）<br/>
-          直接输入问题即可多轮对话，或点击下方历史记录继续之前的会话。
-        </div>
-        <div class="agent-starters">
-          <button class="agent-starter-btn" data-action="agent-starter" data-prompt="请简要分析当前目录的项目结构和核心文件。">分析项目结构</button>
-          <button class="agent-starter-btn" data-action="agent-starter" data-prompt="请检查当前引用文件是否有潜在 bug 或可优化的地方。">检查当前文件</button>
-          <button class="agent-starter-btn" data-action="agent-starter" data-prompt="请帮我查看 git status 和最近改动并总结。">查看最近改动</button>
+        <div class="cc-mascot">${isClaude ? ICONS.claudeMascot : ICONS.codexMascot}</div>
+        <div class="cc-welcome-tip">
+          ${escapeHtml(tr("welcomePlanPrefix"))} <span style="white-space:nowrap"><kbd>Shift</kbd> <kbd>Tab</kbd></span> ${escapeHtml(tr("welcomePlanSuffix"))}
         </div>
         ${recentHtml}
       </div>
     `;
   }
 
-  return sess.messages
+  const msgsHtml = sess.messages
     .map((m, idx) => {
       if (m.role === "user") {
         const filePills =
           m.attachments && m.attachments.length > 0
-            ? `<div class="agent-msg-files">${m.attachments
+            ? `<div class="cc-user-files">${m.attachments
                 .map((att) => {
                   const icon =
                     att.kind === "lines"
@@ -4927,16 +5165,16 @@ function renderAgentMessagesInner(agentId: "claude" | "codex"): string {
                   const tip = att.snippet
                     ? `${att.path}\n${att.snippet.slice(0, 240)}`
                     : att.path;
-                  return `<span class="agent-file-pill ${
+                  return `<span class="cc-mention-chip ${
                     att.kind === "lines" ? "is-lines" : ""
                   }" title="${escapeHtml(tip)}">${icon} <span>${escapeHtml(att.name)}</span></span>`;
                 })
                 .join("")}</div>`
             : "";
         return `
-          <div class="agent-msg user">
+          <div class="cc-user-turn">
             ${filePills}
-            <div class="agent-user-bubble">${escapeHtml(m.text || "")}</div>
+            <div class="cc-user-box">${escapeHtml(m.text || "")}</div>
           </div>
         `;
       }
@@ -4946,41 +5184,51 @@ function renderAgentMessagesInner(agentId: "claude" | "codex"): string {
         .map((b) => {
           if (b.type === "thinking" && b.text) {
             return `
-              <details class="agent-think-box">
-                <summary>💭 思考过程（${b.text.length} 字）</summary>
-                <div class="agent-think-body">${escapeHtml(b.text)}</div>
-              </details>
+              <div class="cc-tl-step thinking">
+                <span class="cc-tl-dot muted"></span>
+                <details class="cc-think-details">
+                  <summary>${escapeHtml(tr("thinkingLabel"))} (${b.text.length})</summary>
+                  <div class="cc-think-body">${escapeHtml(b.text)}</div>
+                </details>
+              </div>
             `;
           }
           if (b.type === "tool") {
-            const stIcon =
+            const dotCls =
               b.toolStatus === "running"
-                ? `<span class="spinner" style="width:10px;height:10px"></span>`
+                ? "busy"
                 : b.toolStatus === "error"
-                ? `<span style="color:var(--danger)">✗</span>`
-                : `<span style="color:var(--success)">✓</span>`;
+                ? "err"
+                : "ok";
             return `
-              <details class="agent-tool-card">
-                <summary>
-                  ${stIcon}
-                  <span class="agent-tool-name">${escapeHtml(b.toolName || "Tool")}</span>
-                  <span class="agent-tool-arg" title="${escapeHtml(b.toolInput || "")}">${escapeHtml(
+              <div class="cc-tl-step tool">
+                <span class="cc-tl-dot ${dotCls}"></span>
+                <details class="cc-tool-details">
+                  <summary>
+                    <span class="cc-tool-verb">${escapeHtml(b.toolName || "Tool")}</span>
+                    <span class="cc-tool-arg" title="${escapeHtml(b.toolInput || "")}">${escapeHtml(
               b.toolInput || ""
             )}</span>
-                </summary>
-                ${
-                  b.toolOutput
-                    ? `<pre class="agent-tool-out">${escapeHtml(b.toolOutput)}</pre>`
-                    : ""
-                }
-              </details>
+                  </summary>
+                  ${
+                    b.toolOutput
+                      ? `<pre class="cc-tool-out">${escapeHtml(b.toolOutput)}</pre>`
+                      : ""
+                  }
+                </details>
+              </div>
             `;
           }
           if (b.type === "error" && b.text) {
-            return `<div class="banner error" style="margin:0">${escapeHtml(b.text)}</div>`;
+            return `<div class="banner error" style="margin:4px 0">${escapeHtml(b.text)}</div>`;
           }
           if (b.type === "text" && b.text) {
-            return `<div class="md-view" style="padding:2px 2px">${renderMarkdownSafe(b.text)}</div>`;
+            return `
+              <div class="cc-tl-step prose">
+                <span class="cc-tl-dot ${isClaude ? "claude" : "codex"}"></span>
+                <div class="md-view cc-prose">${renderMarkdownSafe(b.text)}</div>
+              </div>
+            `;
           }
           return "";
         })
@@ -4995,50 +5243,39 @@ function renderAgentMessagesInner(agentId: "claude" | "codex"): string {
       if (m.model) metaBits.push(m.model);
       if (m.durationMs) metaBits.push(`${(m.durationMs / 1000).toFixed(1)}s`);
       if (typeof m.costUsd === "number" && m.costUsd > 0) metaBits.push(`$${m.costUsd.toFixed(4)}`);
-      if (m.status === "stopped") metaBits.push("已停止");
+      if (m.status === "stopped") metaBits.push("Stopped");
 
       return `
-        <div class="agent-msg assistant">
-          <div class="agent-assistant-card">
-            <div class="agent-assistant-head">
-              <span style="display:inline-flex;align-items:center;gap:5px;font-weight:600;color:var(--fg-1)">
-                <span style="width:13px;height:13px;display:inline-flex;color:${
-                  isClaude ? "#d97757" : "#10a37f"
-                }">${isClaude ? ICONS.claude : ICONS.codex}</span>
-                <span>${brandName}</span>
-                ${
-                  m.status === "running"
-                    ? `<span class="spinner" style="width:10px;height:10px;margin-left:3px"></span>`
-                    : ""
-                }
-              </span>
-              ${
-                fullText
-                  ? `<button class="mini-btn" data-action="agent-copy-msg" data-msg-idx="${idx}" title="复制回复">${ICONS.copy}</button>`
-                  : ""
-              }
-            </div>
-            ${
-              blocksHtml ||
-              (m.status === "running"
-                ? `<div style="color:var(--fg-3);font-size:11.5px">正在连接 ${brandName}…</div>`
-                : "")
-            }
-            ${
-              m.error
-                ? `<div class="banner error" style="margin:0">${escapeHtml(m.error)}</div>`
-                : ""
-            }
-            ${
-              metaBits.length > 0
-                ? `<div class="agent-msg-meta"><span>${escapeHtml(metaBits.join(" · "))}</span></div>`
-                : ""
-            }
-          </div>
+        <div class="cc-assistant-turn">
+          ${
+            blocksHtml ||
+            (m.status === "running"
+              ? `<div class="cc-tl-step thinking"><span class="cc-tl-dot busy"></span><span class="cc-working-txt">${escapeHtml(tr("workingLabel"))}</span></div>`
+              : "")
+          }
+          ${
+            m.error
+              ? `<div class="banner error" style="margin:4px 0">${escapeHtml(m.error)}</div>`
+              : ""
+          }
+          ${
+            metaBits.length > 0 || fullText
+              ? `<div class="cc-turn-foot">
+                   <span>${escapeHtml(metaBits.join(" · "))}</span>
+                   ${
+                     fullText
+                       ? `<button class="cc-icon-btn" data-action="agent-copy-msg" data-msg-idx="${idx}" title="${escapeHtml(tr("copyReply"))}">${ICONS.copy}</button>`
+                       : ""
+                   }
+                 </div>`
+              : ""
+          }
         </div>
       `;
     })
     .join("");
+
+  return `<div class="cc-feed">${msgsHtml}</div>`;
 }
 
 function updateAgentMessagesDom(agentId: "claude" | "codex"): void {
@@ -5050,45 +5287,44 @@ function updateAgentMessagesDom(agentId: "claude" | "codex"): void {
   if (nearBottom) scrollEl.scrollTop = scrollEl.scrollHeight;
 }
 
-function renderAgentTabInner(agentId: "claude" | "codex", isSplit: boolean): string {
+function renderAgentTabInner(agentId: "claude" | "codex", _isSplit: boolean): string {
   const sess = agentSessions[agentId];
   const agent = detectedAgents.find((a) => a.id === agentId);
   const isClaude = agentId === "claude";
   const brandName = isClaude ? "Claude Code" : "Codex";
   const busy = Boolean(sess.activeRunId);
-  const hostLabel = mode === "remote" && activeRemote ? `Remote ${activeRemote.host}` : "Local";
-  const cwdShort = rootPath.split("/").filter(Boolean).slice(-2).join("/") || rootPath || "~";
+  const hostLabel = mode === "remote" && activeRemote ? `Remote ${activeRemote.host}` : tr("local");
 
-  const modeOptions = isClaude
-    ? [
-        { val: "acceptEdits", label: "⚡ 自动编辑" },
-        { val: "plan", label: "📋 Plan 规划" },
-        { val: "default", label: "🛡 默认" },
-        { val: "bypassPermissions", label: "🔓 免确认" },
-      ]
-    : [
-        { val: "workspace-write", label: "⚡ 工作区写入" },
-        { val: "read-only", label: "👁 只读模式" },
-        { val: "danger-full-access", label: "🔓 完全访问" },
-      ];
+  const modeMeta: Record<string, { short: string; label: string }> = isClaude
+    ? {
+        acceptEdits: { short: "A", label: tr("modeAccept") },
+        plan: { short: "Plan", label: tr("modePlan") },
+        default: { short: "Ask", label: tr("modeAsk") },
+        bypassPermissions: { short: "Auto", label: tr("modeBypass") },
+      }
+    : {
+        "workspace-write": { short: "W", label: tr("modeWsWrite") },
+        "read-only": { short: "RO", label: tr("modeReadOnly") },
+        "danger-full-access": { short: "Full", label: tr("modeFullAccess") },
+      };
+  const curMode = modeMeta[sess.permissionMode] || Object.values(modeMeta)[0];
 
   const modelList = agent?.models || [];
-  const defaultModelLabel = agent?.defaultModel ? `默认 (${agent.defaultModel})` : "默认模型";
   const effortOptions = isClaude
     ? [
-        { val: "", label: "推理: 默认" },
+        { val: "", label: tr("effortDefault") },
         { val: "low", label: "Low" },
         { val: "medium", label: "Medium" },
         { val: "high", label: "High" },
-        { val: "xhigh", label: "Extra High" },
+        { val: "xhigh", label: "Extra high" },
         { val: "max", label: "Max" },
       ]
     : [
-        { val: "", label: agent?.defaultEffort ? `推理: 默认 (${agent.defaultEffort})` : "推理: 默认" },
+        { val: "", label: agent?.defaultEffort || tr("effortDefault") },
         { val: "low", label: "Low" },
         { val: "medium", label: "Medium" },
         { val: "high", label: "High" },
-        { val: "xhigh", label: "Extra High" },
+        { val: "xhigh", label: "Extra high" },
         { val: "ultra", label: "Ultra" },
       ];
 
@@ -5096,14 +5332,16 @@ function renderAgentTabInner(agentId: "claude" | "codex", isSplit: boolean): str
     (sess.selectedModel === "__custom__" ? sess.customModel.trim() : sess.selectedModel) ||
     sess.model ||
     agent?.defaultModel ||
-    brandName;
-  const activeEffortDisplay = sess.selectedEffort || agent?.defaultEffort || "";
-  const savedModelMissingFromList = Boolean(
-    sess.selectedModel &&
-      sess.selectedModel !== "__custom__" &&
-      !modelList.some((m) => m.id === sess.selectedModel)
-  );
+    tr("defaultModel");
+  const activeEffortObj = effortOptions.find((e) => e.val === sess.selectedEffort);
+  const activeEffortDisplay =
+    sess.selectedEffort
+      ? activeEffortObj?.label || sess.selectedEffort
+      : agent?.defaultEffort || "";
+
   const attachMenuOpen = agentAttachMenuFor === agentId;
+  const slashMenuOpen = agentSlashMenuFor === agentId;
+  const modelPickerOpen = agentModelPickerFor === agentId;
   const isUploading = agentUploadingFor === agentId;
 
   const quickAttachCandidates: Array<{ path: string; name: string; tag: string }> = [];
@@ -5111,32 +5349,32 @@ function renderAgentTabInner(agentId: "claude" | "codex", isSplit: boolean): str
   for (const t of openTabs) {
     if (t.kind === "file" && t.path && !seenCand.has(t.path)) {
       seenCand.add(t.path);
-      quickAttachCandidates.push({ path: t.path, name: t.title, tag: "已打开" });
+      quickAttachCandidates.push({ path: t.path, name: t.title, tag: "Tab" });
     }
   }
   if (selectedPath && !seenCand.has(selectedPath)) {
     const selName = selectedPath.split("/").filter(Boolean).pop() || selectedPath;
-    quickAttachCandidates.push({ path: selectedPath, name: selName, tag: "文件树" });
+    quickAttachCandidates.push({ path: selectedPath, name: selName, tag: "Tree" });
   }
 
   const attachMenuHtml = attachMenuOpen
     ? `
       <div class="agent-attach-menu">
         <button class="agent-attach-item" data-action="agent-upload-local" data-agent-id="${agentId}">
-          <span>📤 上传任意本地文件 / 图片…</span>
-          <span class="agent-attach-hint">PDF / 图 / 表格 / 代码</span>
+          <span>📤 ${escapeHtml(tr("uploadLocal"))}</span>
+          <span class="agent-attach-hint">${escapeHtml(tr("uploadHint"))}</span>
         </button>
         ${
           activeCodeSelection
             ? `<button class="agent-attach-item" data-action="agent-attach-active-lines" data-agent-id="${agentId}">
-                 <span>✂️ 附加当前已选行</span>
+                 <span>✂️ ${escapeHtml(tr("attachSelectedLines"))}</span>
                  <span class="agent-attach-hint">${escapeHtml(formatLineSelLabel(activeCodeSelection))}</span>
                </button>`
             : ""
         }
         ${
           quickAttachCandidates.length > 0
-            ? `<div class="agent-attach-sep">从工作区快速附加</div>
+            ? `<div class="agent-attach-sep">${escapeHtml(tr("quickAttachWorkspace"))}</div>
                ${quickAttachCandidates
                  .slice(0, 6)
                  .map(
@@ -5154,7 +5392,104 @@ function renderAgentTabInner(agentId: "claude" | "codex", isSplit: boolean): str
                  .join("")}`
             : ""
         }
-        <div class="agent-attach-tip">提示：支持直接拖入任意文件，或按 ⌘V 粘贴截图</div>
+        <div class="agent-attach-tip">${escapeHtml(tr("attachTip"))}</div>
+      </div>
+    `
+    : "";
+
+  const slashMenuHtml = slashMenuOpen
+    ? `
+      <div class="agent-attach-menu">
+        <div class="agent-attach-sep" style="border-top:none;margin-top:0">${escapeHtml(tr("slashTitle"))}</div>
+        <button class="agent-attach-item" data-action="agent-slash-cmd" data-agent-id="${agentId}" data-cmd="plan">
+          <span>/plan</span><span class="agent-attach-hint">${escapeHtml(tr("modePlan"))}</span>
+        </button>
+        <button class="agent-attach-item" data-action="agent-slash-cmd" data-agent-id="${agentId}" data-cmd="accept">
+          <span>/edit</span><span class="agent-attach-hint">${escapeHtml(tr("modeAccept"))}</span>
+        </button>
+        <button class="agent-attach-item" data-action="agent-slash-cmd" data-agent-id="${agentId}" data-cmd="review">
+          <span>/review</span><span class="agent-attach-hint">Review current file</span>
+        </button>
+        <button class="agent-attach-item" data-action="agent-slash-cmd" data-agent-id="${agentId}" data-cmd="explain">
+          <span>/explain</span><span class="agent-attach-hint">Explain selected code</span>
+        </button>
+        <button class="agent-attach-item" data-action="agent-slash-cmd" data-agent-id="${agentId}" data-cmd="clear">
+          <span>/clear</span><span class="agent-attach-hint">${escapeHtml(tr("newChat"))}</span>
+        </button>
+      </div>
+    `
+    : "";
+
+  const mFilter = agentModelFilter.trim().toLowerCase();
+  const filteredModels = modelList.filter(
+    (m) =>
+      !mFilter ||
+      m.id.toLowerCase().includes(mFilter) ||
+      m.label.toLowerCase().includes(mFilter)
+  );
+
+  const modelPickerHtml = modelPickerOpen
+    ? `
+      <div class="cc-model-popover">
+        <div class="cc-popover-head">
+          <span>${escapeHtml(tr("modelPickerTitle"))}</span>
+          <button class="cc-icon-btn" data-action="agent-toggle-model-picker" data-agent-id="${agentId}">${ICONS.close}</button>
+        </div>
+        <div class="cc-effort-section">
+          <div class="cc-popover-sub">${escapeHtml(tr("effortLabel"))}</div>
+          <div class="cc-effort-pills">
+            ${effortOptions
+              .map(
+                (e) =>
+                  `<button class="cc-effort-pill ${
+                    sess.selectedEffort === e.val ? "active" : ""
+                  }" data-action="agent-pick-effort" data-agent-id="${agentId}" data-effort="${escapeHtml(
+                    e.val
+                  )}">${escapeHtml(e.label)}</button>`
+              )
+              .join("")}
+          </div>
+        </div>
+        ${
+          modelList.length > 6
+            ? `<input class="text-input" data-agent-model-filter="${agentId}" style="height:24px;font-size:11px;margin:4px 6px" placeholder="${escapeHtml(
+                tr("searchModelPh")
+              )}" value="${escapeHtml(agentModelFilter)}" />`
+            : ""
+        }
+        <div class="cc-model-list">
+          <button class="cc-model-opt ${sess.selectedModel === "" ? "active" : ""}" data-action="agent-pick-model" data-agent-id="${agentId}" data-model="">
+            <span>${escapeHtml(agent?.defaultModel ? `${tr("defaultModel")} (${agent.defaultModel})` : tr("defaultModel"))}</span>
+            ${sess.selectedModel === "" ? "<span>✓</span>" : ""}
+          </button>
+          ${filteredModels
+            .map(
+              (m) => `
+            <button class="cc-model-opt ${
+              sess.selectedModel === m.id ? "active" : ""
+            }" data-action="agent-pick-model" data-agent-id="${agentId}" data-model="${escapeHtml(
+                m.id
+              )}" title="${escapeHtml(m.id)}">
+              <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${escapeHtml(
+                m.label.length > 36 ? m.id : m.label
+              )}</span>
+              ${sess.selectedModel === m.id ? "<span>✓</span>" : ""}
+            </button>
+          `
+            )
+            .join("")}
+          <button class="cc-model-opt ${sess.selectedModel === "__custom__" ? "active" : ""}" data-action="agent-pick-model" data-agent-id="${agentId}" data-model="__custom__">
+            <span>${escapeHtml(tr("customModel"))}</span>
+            ${sess.selectedModel === "__custom__" ? "<span>✓</span>" : ""}
+          </button>
+        </div>
+        ${
+          sess.selectedModel === "__custom__"
+            ? `<div style="padding:4px 6px 6px"><input class="text-input" data-agent-custom-model="${agentId}" style="width:100%;height:24px;font-size:11px" placeholder="${escapeHtml(
+                tr("customModelPh")
+              )}" value="${escapeHtml(sess.customModel)}" /></div>`
+            : ""
+        }
       </div>
     `
     : "";
@@ -5175,15 +5510,15 @@ function renderAgentTabInner(agentId: "claude" | "codex", isSplit: boolean): str
     ? `
       <div class="agent-history-panel">
         <div class="agent-history-bar">
-          <input class="text-input" data-agent-hist-search="${agentId}" style="flex:1;height:23px;font-size:11px" placeholder="搜索 ${brandName} 历史对话标题或目录…" value="${escapeHtml(
-            hist.query
-          )}" />
+          <input class="text-input" data-agent-hist-search="${agentId}" style="flex:1;height:23px;font-size:11px" placeholder="${escapeHtml(
+            tr("searchHistoryPh")
+          )}" value="${escapeHtml(hist.query)}" />
           <div class="seg-ctrl" style="flex-shrink:0">
-            <button class="seg-btn ${hist.scope === "all" ? "active" : ""}" data-action="agent-hist-scope" data-agent-id="${agentId}" data-scope="all">全部</button>
-            <button class="seg-btn ${hist.scope === "cwd" ? "active" : ""}" data-action="agent-hist-scope" data-agent-id="${agentId}" data-scope="cwd">当前目录</button>
+            <button class="seg-btn ${hist.scope === "all" ? "active" : ""}" data-action="agent-hist-scope" data-agent-id="${agentId}" data-scope="all">${escapeHtml(tr("allScope"))}</button>
+            <button class="seg-btn ${hist.scope === "cwd" ? "active" : ""}" data-action="agent-hist-scope" data-agent-id="${agentId}" data-scope="cwd">${escapeHtml(tr("cwdScope"))}</button>
           </div>
-          <button class="icon-btn" data-action="agent-hist-refresh" data-agent-id="${agentId}" title="刷新历史记录">↻</button>
-          <button class="icon-btn" data-action="agent-toggle-history" data-agent-id="${agentId}" title="关闭历史面板">${ICONS.close}</button>
+          <button class="icon-btn" data-action="agent-hist-refresh" data-agent-id="${agentId}" title="Refresh">↻</button>
+          <button class="icon-btn" data-action="agent-toggle-history" data-agent-id="${agentId}">${ICONS.close}</button>
         </div>
         ${
           hist.error
@@ -5193,13 +5528,9 @@ function renderAgentTabInner(agentId: "claude" | "codex", isSplit: boolean): str
         <div class="agent-history-list">
           ${
             hist.loading && hist.sessions.length === 0
-              ? `<div class="tree-empty"><span class="spinner" style="display:inline-block;vertical-align:middle;margin-right:6px"></span>正在扫描历史记录…</div>`
+              ? `<div class="tree-empty"><span class="spinner" style="display:inline-block;vertical-align:middle;margin-right:6px"></span>Loading…</div>`
               : filteredHist.length === 0
-              ? `<div class="tree-empty">${
-                  hist.scope === "cwd" && hist.sessions.length > 0
-                    ? `当前目录暂无历史记录（全部目录共有 ${hist.sessions.length} 条，可点上方“全部”查看）`
-                    : `未找到 ${brandName} 历史对话记录`
-                }</div>`
+              ? `<div class="tree-empty">${escapeHtml(tr("history"))} (0)</div>`
               : filteredHist
                   .map((h) => {
                     const isCurrent = sess.sessionId === h.sessionId;
@@ -5209,7 +5540,7 @@ function renderAgentTabInner(agentId: "claude" | "codex", isSplit: boolean): str
                       <button class="agent-hist-item ${isCurrent ? "active" : ""}" data-action="agent-load-history" data-agent-id="${agentId}" data-session-id="${escapeHtml(
                       h.sessionId
                     )}" data-file-path="${escapeHtml(h.filePath || "")}" title="${escapeHtml(
-                      `${h.title}\n目录: ${h.cwd || "-"}\nID: ${h.sessionId}`
+                      `${h.title}\n${h.cwd || ""}`
                     )}">
                         <div class="agent-hist-title">
                           ${
@@ -5220,8 +5551,7 @@ function renderAgentTabInner(agentId: "claude" | "codex", isSplit: boolean): str
                           <span>${escapeHtml(h.title)}</span>
                         </div>
                         <div class="agent-hist-meta">
-                          ${isCurrent ? `<span class="badge remote">当前</span>` : ""}
-                          ${h.matchesCwd ? `<span class="badge local">当前目录</span>` : ""}
+                          ${h.matchesCwd ? `<span class="badge local">${escapeHtml(tr("cwdScope"))}</span>` : ""}
                           ${dirShort ? `<span class="agent-hist-dir">${escapeHtml(dirShort)}</span>` : ""}
                           ${h.model ? `<span>${escapeHtml(h.model)}</span>` : ""}
                           <span>${escapeHtml(formatRelativeTime(h.updatedAtMs))}</span>
@@ -5236,161 +5566,108 @@ function renderAgentTabInner(agentId: "claude" | "codex", isSplit: boolean): str
     `
     : "";
 
+  const headerTitle = sess.title || tr("untitled");
+  const placeholderText = tr("askPlaceholder", { brand: brandName });
+
   return `
-    <div class="wb-pane-subhead">
-      <div style="display:flex;align-items:center;gap:5px;min-width:0;flex:1">
-        <span style="width:13px;height:13px;display:inline-flex;flex-shrink:0;color:${
-          isClaude ? "#d97757" : "#10a37f"
-        }">${isClaude ? ICONS.claude : ICONS.codex}</span>
-        <span style="font-weight:600;flex-shrink:0">${brandName}</span>
-        ${
-          sess.title
-            ? `<span class="preview-meta-chip" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:160px" title="${escapeHtml(
-                sess.title
-              )}">${escapeHtml(sess.title)}</span>`
-            : sess.sessionId
-            ? `<span class="preview-meta-chip">#${escapeHtml(sess.sessionId.slice(0, 6))}</span>`
-            : ""
-        }
-      </div>
-      <div style="display:flex;align-items:center;gap:3px;flex-shrink:0">
-        <button class="btn btn-xs ${hist.open ? "btn-primary" : ""}" data-action="agent-toggle-history" data-agent-id="${agentId}" title="查看与恢复历史对话记录">🕒 历史${
-          hist.sessions.length > 0 ? ` (${hist.sessions.length})` : ""
-        }</button>
-        <button class="btn btn-xs" data-action="agent-new-session" data-agent-id="${agentId}" title="新建对话">+ 新对话</button>
-        <button class="icon-btn" data-action="agent-open-tui" data-agent-id="${agentId}" title="在终端打开 TUI 模式">${ICONS.terminal}</button>
-        ${
-          isSplit
-            ? `<button class="icon-btn" data-action="wb-close-split" title="关闭右侧分屏">${ICONS.close}</button>`
-            : ""
-        }
+    <div class="cc-header">
+      <button class="cc-header-title" data-action="agent-toggle-history" data-agent-id="${agentId}" title="${escapeHtml(headerTitle)}">
+        <span>${escapeHtml(headerTitle)}</span>
+      </button>
+      <div class="cc-header-actions">
+        <button class="cc-icon-btn ${hist.open ? "active" : ""}" data-action="agent-toggle-history" data-agent-id="${agentId}" title="${escapeHtml(tr("history"))}">${ICONS.ccHistory}</button>
+        <button class="cc-icon-btn" data-action="agent-new-session" data-agent-id="${agentId}" title="${escapeHtml(tr("newChat"))}">${ICONS.ccNewChat}</button>
+        <button class="cc-icon-btn" data-action="agent-open-tui" data-agent-id="${agentId}" title="${escapeHtml(tr("openTui"))}">${ICONS.terminal}</button>
       </div>
     </div>
 
-    <div class="agent-chat-shell">
+    <div class="agent-chat-shell cc-shell">
       ${historyPanelHtml}
-      <div class="agent-chat-scroll" id="ft-agent-scroll-${agentId}">
+      <div class="agent-chat-scroll cc-scroll" id="ft-agent-scroll-${agentId}">
         ${renderAgentMessagesInner(agentId)}
       </div>
 
-      <div class="agent-composer-wrap">
+      <div class="cc-composer-dock">
         <div id="ft-agent-sel-chip-${agentId}">${buildAgentSelChipHtml(agentId)}</div>
-        <div class="agent-composer-card" data-agent-drop="${agentId}">
-          ${
-            sess.attachments.length > 0 || isUploading
-              ? `<div class="agent-att-strip">
-                  ${sess.attachments
-                    .map((att, i) => {
-                      const icon =
-                        att.kind === "lines"
-                          ? "✂️"
-                          : att.previewDataUrl
-                          ? `<img class="agent-pill-thumb" src="${att.previewDataUrl}" alt="" />`
-                          : att.isImage
-                          ? "🖼"
-                          : att.kind === "upload"
-                          ? "📎"
-                          : "📄";
-                      const tip = att.snippet
-                        ? `${att.path}\n${att.snippet.slice(0, 260)}`
-                        : att.path;
-                      return `<span class="agent-file-pill ${
-                        att.kind === "lines" ? "is-lines" : ""
-                      }" title="${escapeHtml(tip)}">${icon}<span>${escapeHtml(
-                        att.name
-                      )}</span><button class="term-tab-close" data-action="agent-remove-attachment" data-agent-id="${agentId}" data-idx="${i}">×</button></span>`;
-                    })
-                    .join("")}
-                  ${
-                    isUploading
-                      ? `<span class="agent-file-pill"><span class="spinner" style="width:10px;height:10px"></span><span>上传中…</span></span>`
-                      : ""
-                  }
-                </div>`
-              : ""
-          }
-          <textarea class="agent-composer-input" data-agent-input="${agentId}" rows="2" placeholder="向 ${brandName} 提问…（Enter 发送，支持拖入任意文件 / ⌘V 粘贴截图）" ${
-    busy ? "disabled" : ""
-  }>${escapeHtml(sess.draft)}</textarea>
-          ${
-            sess.selectedModel === "__custom__"
-              ? `<input class="text-input" data-agent-custom-model="${agentId}" style="height:22px;font-size:11px" placeholder="输入自定义模型名，例如 claude-sonnet-4-5 或 o3" value="${escapeHtml(
-                  sess.customModel
-                )}" />`
-              : ""
-          }
-          <div class="agent-composer-bar">
-            <div class="agent-composer-left">
+        <div class="cc-composer-card" data-agent-drop="${agentId}">
+          <textarea class="cc-composer-input" data-agent-input="${agentId}" rows="2" placeholder="${escapeHtml(
+            placeholderText
+          )}" ${busy ? "disabled" : ""}>${escapeHtml(sess.draft)}</textarea>
+
+          <div class="cc-composer-bar">
+            <div class="cc-composer-left">
               <div class="agent-attach-anchor">
-                <button class="icon-btn ${attachMenuOpen ? "active" : ""}" data-action="agent-toggle-attach-menu" data-agent-id="${agentId}" title="上传任意文件 / 图片，或附加工作区文件与选中代码行" ${
+                <button class="cc-icon-btn ${attachMenuOpen ? "active" : ""}" data-action="agent-toggle-attach-menu" data-agent-id="${agentId}" title="${escapeHtml(tr("uploadLocal"))}" ${
                   busy ? "disabled" : ""
-                }>+</button>
+                }>${ICONS.ccPlus}</button>
                 ${attachMenuHtml}
               </div>
-              <select class="agent-mode-select" data-agent-model="${agentId}" style="max-width:155px" title="选择模型（自动记忆上次选择）" ${
-                busy ? "disabled" : ""
-              }>
-                <option value="" ${sess.selectedModel === "" ? "selected" : ""}>${escapeHtml(
-                  defaultModelLabel
-                )}</option>
-                ${
-                  savedModelMissingFromList
-                    ? `<option value="${escapeHtml(sess.selectedModel)}" selected>${escapeHtml(
-                        sess.selectedModel
-                      )}</option>`
-                    : ""
-                }
-                ${modelList
-                  .map(
-                    (m) =>
-                      `<option value="${escapeHtml(m.id)}" ${
-                        sess.selectedModel === m.id ? "selected" : ""
-                      } title="${escapeHtml(m.id)}">${escapeHtml(
-                        m.label.length > 30 ? m.id : m.label
-                      )}</option>`
-                  )
-                  .join("")}
-                <option value="__custom__" ${
-                  sess.selectedModel === "__custom__" ? "selected" : ""
-                }>自定义模型…</option>
-              </select>
-              <select class="agent-mode-select" data-agent-effort="${agentId}" style="max-width:92px" title="选择推理思考强度（自动记忆上次选择）" ${
-                busy ? "disabled" : ""
-              }>
-                ${effortOptions
-                  .map(
-                    (e) =>
-                      `<option value="${e.val}" ${
-                        sess.selectedEffort === e.val ? "selected" : ""
-                      }>${escapeHtml(e.label)}</option>`
-                  )
-                  .join("")}
-              </select>
-              <select class="agent-mode-select" data-agent-mode="${agentId}" title="执行权限模式（自动记忆上次选择）" ${
-                busy ? "disabled" : ""
-              }>
-                ${modeOptions
-                  .map(
-                    (o) =>
-                      `<option value="${o.val}" ${
-                        sess.permissionMode === o.val ? "selected" : ""
-                      }>${o.label}</option>`
-                  )
-                  .join("")}
-              </select>
+              <div class="agent-attach-anchor">
+                <button class="cc-icon-btn ${slashMenuOpen ? "active" : ""}" data-action="agent-toggle-slash-menu" data-agent-id="${agentId}" title="${escapeHtml(tr("slashTitle"))}" ${
+                  busy ? "disabled" : ""
+                }>${ICONS.ccSlash}</button>
+                ${slashMenuHtml}
+              </div>
+              <span class="cc-bar-divider"></span>
+              ${sess.attachments
+                .map((att, i) => {
+                  const icon =
+                    att.kind === "lines"
+                      ? "✂️"
+                      : att.previewDataUrl
+                      ? `<img class="agent-pill-thumb" src="${att.previewDataUrl}" alt="" />`
+                      : att.isImage
+                      ? "🖼"
+                      : att.kind === "upload"
+                      ? "📎"
+                      : "📄";
+                  const tip = att.snippet
+                    ? `${att.path}\n${att.snippet.slice(0, 260)}`
+                    : att.path;
+                  return `<span class="cc-inline-pill ${
+                    att.kind === "lines" ? "is-lines" : ""
+                  }" title="${escapeHtml(tip)}">${icon}<span>${escapeHtml(
+                    att.name
+                  )}</span><button class="term-tab-close" data-action="agent-remove-attachment" data-agent-id="${agentId}" data-idx="${i}">×</button></span>`;
+                })
+                .join("")}
+              ${
+                isUploading
+                  ? `<span class="cc-inline-pill"><span class="spinner" style="width:10px;height:10px"></span><span>…</span></span>`
+                  : ""
+              }
             </div>
-            ${
-              busy
-                ? `<button class="agent-send-btn stop" data-action="agent-stop" data-agent-id="${agentId}" title="停止生成">■</button>`
-                : `<button class="agent-send-btn ${agentId}" data-action="agent-send" data-agent-id="${agentId}" title="发送 (Enter)">↑</button>`
-            }
+
+            <div class="cc-composer-right">
+              <button class="cc-mode-btn ${
+                sess.permissionMode === "plan" ? "plan" : ""
+              }" data-action="agent-cycle-mode" data-agent-id="${agentId}" title="${escapeHtml(
+                `${curMode.label} (Shift+Tab)`
+              )}" ${busy ? "disabled" : ""}>
+                <span class="cc-bolt-ic">${ICONS.ccBolt}</span>
+                <span>${escapeHtml(curMode.short)}</span>
+              </button>
+              ${
+                busy
+                  ? `<button class="cc-send-btn stop" data-action="agent-stop" data-agent-id="${agentId}" title="Stop">■</button>`
+                  : `<button class="cc-send-btn ${agentId}" data-action="agent-send" data-agent-id="${agentId}" title="Send (Enter)">${ICONS.ccSend}</button>`
+              }
+            </div>
           </div>
-        </div>
-        <div class="agent-composer-foot">
-          <span>${escapeHtml(activeModelDisplay)}${
-    activeEffortDisplay ? ` · ${escapeHtml(activeEffortDisplay)}` : ""
-  } · ${escapeHtml(hostLabel)} · ${escapeHtml(cwdShort)}</span>
-          <span>${sess.sessionId ? "多轮续聊中" : "新会话"}</span>
+
+          <div class="cc-model-anchor">
+            <button class="cc-model-pill" data-action="agent-toggle-model-picker" data-agent-id="${agentId}" title="${escapeHtml(tr("modelPickerTitle"))}" ${
+              busy ? "disabled" : ""
+            }>
+              <span class="cc-model-pill-main">${escapeHtml(activeModelDisplay)} · ${escapeHtml(hostLabel)}</span>
+              ${
+                activeEffortDisplay
+                  ? `<span class="cc-model-pill-effort">${escapeHtml(activeEffortDisplay)}</span>`
+                  : ""
+              }
+            </button>
+            ${modelPickerHtml}
+          </div>
         </div>
       </div>
     </div>
@@ -5573,41 +5850,35 @@ function renderFileTabInner(
   };
 }
 
-function renderPreview(): void {
-  const pane = document.getElementById("ft-preview-pane");
-  if (!pane) return;
+function renderWorkbenchGroupTabBar(
+  groupIdx: 0 | 1,
+  tabs: WorkbenchTab[],
+  activeId: string | null,
+  isSplit: boolean
+): string {
+  const dockControls = `
+    <span class="dock-btn-group" title="切换整体工作区停靠方向">
+      <button class="dock-btn ${previewDock === "top" ? "active" : ""}" data-action="dock-preview" data-pos="top">↑</button>
+      <button class="dock-btn ${previewDock === "bottom" ? "active" : ""}" data-action="dock-preview" data-pos="bottom">↓</button>
+      <button class="dock-btn ${previewDock === "left" ? "active" : ""}" data-action="dock-preview" data-pos="left">←</button>
+      <button class="dock-btn ${previewDock === "right" ? "active" : ""}" data-action="dock-preview" data-pos="right">→</button>
+    </span>
+  `;
 
-  syncLegacyFileAliases();
-
-  const prevScrollPrimary = document.getElementById("ft-preview-body-primary")?.scrollTop ?? 0;
-  const prevScrollSecondary = document.getElementById("ft-preview-body-secondary")?.scrollTop ?? 0;
-
-  if (openTabs.length === 0) {
-    pane.innerHTML = `
-      <div class="preview-placeholder">
-        <div>点击左侧文件（.ipynb / .pdf / .py / .md）或顶部 Claude / Codex 图标打开标签页。</div>
-      </div>
-    `;
-    return;
-  }
-
-  const primaryTab = getTab(primaryTabId) || openTabs[0];
-  primaryTabId = primaryTab.id;
-  const secondaryTab = secondaryTabId && secondaryTabId !== primaryTab.id ? getTab(secondaryTabId) : undefined;
-  const isSplit = Boolean(secondaryTab);
-
-  const tabBarHtml = `
-    <div class="wb-tabbar">
-      <div class="wb-tabs-left">
-        <button class="icon-btn ${treeCollapsed ? "active" : ""}" data-action="toggle-tree-col" title="${
-    treeCollapsed ? "展开文件树" : "折叠文件树（全宽阅读）"
-  }">${ICONS.sidebar}</button>
-        <span class="drag-grip" data-drag-dock="preview" title="按住拖动可停靠到 上 / 下 / 左 / 右">⋮⋮</span>
-        ${openTabs
+  return `
+    <div class="wb-tabbar wb-group-tabbar" data-wb-drop-bar="${groupIdx}">
+      <div class="wb-tabs-left" data-wb-drop-bar="${groupIdx}">
+        ${
+          groupIdx === 0
+            ? `<button class="icon-btn ${treeCollapsed ? "active" : ""}" data-action="toggle-tree-col" title="${
+                treeCollapsed ? "展开文件树" : "折叠文件树（全宽阅读）"
+              }">${ICONS.sidebar}</button>
+               <span class="drag-grip" data-drag-dock="preview" title="按住拖动可停靠到 上 / 下 / 左 / 右">⋮⋮</span>`
+            : ""
+        }
+        ${tabs
           .map((t) => {
-            const isPri = t.id === primaryTab.id;
-            const isSec = Boolean(secondaryTab && t.id === secondaryTab.id);
-            const cls = isPri ? "active-primary" : isSec ? "active-secondary" : "";
+            const isAct = t.id === activeId;
             const iconHtml =
               t.kind === "agent"
                 ? `<span style="width:12px;height:12px;display:inline-flex;color:${
@@ -5618,17 +5889,21 @@ function renderPreview(): void {
                     false
                   )}</span>`;
             const dirtyMark = t.nbDirty ? "*" : "";
-            const splitBadge = isSplit ? (isPri ? "左" : isSec ? "右" : "") : "";
+            const moveDirLabel = groupIdx === 0 ? "→" : "←";
+            const moveDirTip = groupIdx === 0 ? "移到右侧分屏组" : "移到左侧分屏组";
             return `
-              <div class="wb-tab ${cls}" data-action="wb-activate-tab" data-tab-id="${escapeHtml(
-              t.id
-            )}" title="${escapeHtml(t.path || t.title)}">
+              <div class="wb-tab ${isAct ? "active-group-tab" : ""}"
+                   draggable="true"
+                   data-drag-tab-id="${escapeHtml(t.id)}"
+                   data-drag-grp="${groupIdx}"
+                   data-action="wb-activate-tab"
+                   data-tab-id="${escapeHtml(t.id)}"
+                   title="${escapeHtml(t.path || t.title)}（可拖动排序或拖到分屏）">
                 ${iconHtml}
                 <span class="wb-tab-label">${escapeHtml(t.title)}${dirtyMark}</span>
-                ${splitBadge ? `<span class="wb-tab-badge">${splitBadge}</span>` : ""}
-                <button class="wb-tab-icon-btn" data-action="wb-split-tab" data-tab-id="${escapeHtml(
+                <button class="wb-tab-icon-btn" data-action="wb-move-tab" data-tab-id="${escapeHtml(
                   t.id
-                )}" title="在右侧分屏显示此标签">◫</button>
+                )}" data-target-grp="${groupIdx === 0 ? "1" : "0"}" title="${moveDirTip}">${moveDirLabel}</button>
                 <button class="wb-tab-icon-btn close" data-action="wb-close-tab" data-tab-id="${escapeHtml(
                   t.id
                 )}" title="关闭标签">×</button>
@@ -5638,19 +5913,46 @@ function renderPreview(): void {
           .join("")}
       </div>
       <div class="preview-actions">
-        <button class="icon-btn ${isSplit ? "active" : ""}" data-action="wb-toggle-split" title="${
-    isSplit ? "退出分屏" : "开启左右分屏（同时看 Notebook 与 Claude/Codex）"
-  }">${ICONS.split}</button>
-        <span class="dock-btn-group" title="切换整体工作区停靠方向">
-          <button class="dock-btn ${previewDock === "top" ? "active" : ""}" data-action="dock-preview" data-pos="top">↑</button>
-          <button class="dock-btn ${previewDock === "bottom" ? "active" : ""}" data-action="dock-preview" data-pos="bottom">↓</button>
-          <button class="dock-btn ${previewDock === "left" ? "active" : ""}" data-action="dock-preview" data-pos="left">←</button>
-          <button class="dock-btn ${previewDock === "right" ? "active" : ""}" data-action="dock-preview" data-pos="right">→</button>
-        </span>
-        <button class="icon-btn" data-action="close-preview" title="关闭全部标签">${ICONS.close}</button>
+        ${
+          groupIdx === 0
+            ? `<button class="icon-btn" data-action="wb-split-right" data-grp="0" title="向右拆分当前编辑器（VS Code 分屏）">${ICONS.split}</button>`
+            : `<button class="icon-btn active" data-action="wb-split-right" data-grp="1" title="合并右侧标签回左侧">${ICONS.split}</button>`
+        }
+        ${!isSplit || groupIdx === 1 ? dockControls : ""}
+        <button class="icon-btn" data-action="wb-close-group" data-grp="${groupIdx}" title="${
+    isSplit ? (groupIdx === 0 ? "关闭左侧组" : "关闭右侧组") : "关闭全部标签"
+  }">${ICONS.close}</button>
       </div>
     </div>
   `;
+}
+
+function renderPreview(): void {
+  const pane = document.getElementById("ft-preview-pane");
+  if (!pane) return;
+
+  normalizeWorkbenchGroups();
+  syncLegacyFileAliases();
+
+  const prevScrollPrimary = document.getElementById("ft-preview-body-primary")?.scrollTop ?? 0;
+  const prevScrollSecondary = document.getElementById("ft-preview-body-secondary")?.scrollTop ?? 0;
+
+  if (openTabs.length === 0) {
+    pane.innerHTML = `
+      <div class="preview-placeholder">
+        <div>${escapeHtml(tr("emptyWorkbenchHint"))}</div>
+      </div>
+    `;
+    return;
+  }
+
+  const g0Tabs = getGroupTabs(0);
+  const g1Tabs = getGroupTabs(1);
+  const isSplit = g1Tabs.length > 0;
+  const primaryTab = getTab(primaryTabId) || g0Tabs[0];
+  primaryTabId = primaryTab.id;
+  const secondaryTab = isSplit ? getTab(secondaryTabId) || g1Tabs[0] : undefined;
+  if (secondaryTab) secondaryTabId = secondaryTab.id;
 
   let pdfToMount: { b64: string; path: string } | undefined;
 
@@ -5675,18 +5977,28 @@ function renderPreview(): void {
   }
 
   pane.innerHTML = `
-    ${tabBarHtml}
     <div class="wb-panes" id="ft-wb-panes">
-      <div class="wb-pane ${isSplit && focusedSlot === "primary" ? "focused-split" : ""}"
+      <div class="wb-pane ${focusedSlot === "primary" ? "focused-split" : ""}"
            data-wb-slot="primary"
+           data-wb-drop-pane="0"
            style="${isSplit ? `flex:0 0 ${wbSplitPct}%` : ""}">
-        ${primaryInner}
+        ${renderWorkbenchGroupTabBar(0, g0Tabs, primaryTab.id, isSplit)}
+        <div class="wb-pane-content">
+          ${primaryInner}
+        </div>
+        <div class="wb-drop-overlay" data-wb-drop-overlay="0"></div>
       </div>
       ${
         secondaryTab
           ? `<div id="ft-wb-split-handle" class="wb-split-handle" title="拖动调整左右分屏宽度"></div>
-             <div class="wb-pane ${focusedSlot === "secondary" ? "focused-split" : ""}" data-wb-slot="secondary">
-               ${secondaryInner}
+             <div class="wb-pane ${focusedSlot === "secondary" ? "focused-split" : ""}"
+                  data-wb-slot="secondary"
+                  data-wb-drop-pane="1">
+               ${renderWorkbenchGroupTabBar(1, g1Tabs, secondaryTab.id, true)}
+               <div class="wb-pane-content">
+                 ${secondaryInner}
+               </div>
+               <div class="wb-drop-overlay" data-wb-drop-overlay="1"></div>
              </div>`
           : ""
       }
@@ -6109,9 +6421,25 @@ function bindEvents(): void {
           if (tid) activateWorkbenchTab(tid);
           return;
         }
+        case "wb-move-tab": {
+          const tid = actionEl.dataset.tabId;
+          const tg = actionEl.dataset.targetGrp === "1" ? 1 : 0;
+          if (tid) moveWorkbenchTab(tid, tg);
+          return;
+        }
         case "wb-split-tab": {
           const tid = actionEl.dataset.tabId;
-          if (tid) activateWorkbenchTab(tid, "secondary");
+          if (tid) moveWorkbenchTab(tid, 1);
+          return;
+        }
+        case "wb-split-right": {
+          const grp = actionEl.dataset.grp === "1" ? 1 : 0;
+          splitEditorGroupRight(grp);
+          return;
+        }
+        case "wb-close-group": {
+          const grp = actionEl.dataset.grp === "1" ? 1 : 0;
+          closeEditorGroup(grp);
           return;
         }
         case "wb-close-tab": {
@@ -6123,10 +6451,7 @@ function bindEvents(): void {
           toggleWorkbenchSplit();
           return;
         case "wb-close-split":
-          secondaryTabId = null;
-          focusedSlot = "primary";
-          syncLegacyFileAliases();
-          renderPreview();
+          closeEditorGroup(1);
           return;
         case "agent-new-session": {
           const aid = (actionEl.dataset.agentId as "claude" | "codex" | undefined) ?? activeChatAgentId;
@@ -6182,7 +6507,69 @@ function bindEvents(): void {
         case "agent-toggle-attach-menu": {
           const aid = (actionEl.dataset.agentId as "claude" | "codex" | undefined) ?? activeChatAgentId;
           agentAttachMenuFor = agentAttachMenuFor === aid ? null : aid;
+          agentSlashMenuFor = null;
+          agentModelPickerFor = null;
           renderPreview();
+          return;
+        }
+        case "agent-toggle-slash-menu": {
+          const aid = (actionEl.dataset.agentId as "claude" | "codex" | undefined) ?? activeChatAgentId;
+          agentSlashMenuFor = agentSlashMenuFor === aid ? null : aid;
+          agentAttachMenuFor = null;
+          agentModelPickerFor = null;
+          renderPreview();
+          return;
+        }
+        case "agent-toggle-model-picker": {
+          const aid = (actionEl.dataset.agentId as "claude" | "codex" | undefined) ?? activeChatAgentId;
+          agentModelPickerFor = agentModelPickerFor === aid ? null : aid;
+          agentModelFilter = "";
+          agentAttachMenuFor = null;
+          agentSlashMenuFor = null;
+          renderPreview();
+          return;
+        }
+        case "agent-pick-model": {
+          const aid = (actionEl.dataset.agentId as "claude" | "codex" | undefined) ?? activeChatAgentId;
+          const m = actionEl.dataset.model ?? "";
+          agentSessions[aid].selectedModel = m;
+          persistAgentPrefs(aid);
+          if (m !== "__custom__") agentModelPickerFor = null;
+          renderPreview();
+          return;
+        }
+        case "agent-pick-effort": {
+          const aid = (actionEl.dataset.agentId as "claude" | "codex" | undefined) ?? activeChatAgentId;
+          const ef = actionEl.dataset.effort ?? "";
+          agentSessions[aid].selectedEffort = ef;
+          persistAgentPrefs(aid);
+          renderPreview();
+          return;
+        }
+        case "agent-cycle-mode": {
+          const aid = (actionEl.dataset.agentId as "claude" | "codex" | undefined) ?? activeChatAgentId;
+          cycleAgentPermissionMode(aid);
+          return;
+        }
+        case "agent-slash-cmd": {
+          const aid = (actionEl.dataset.agentId as "claude" | "codex" | undefined) ?? activeChatAgentId;
+          const cmd = actionEl.dataset.cmd || "";
+          agentSlashMenuFor = null;
+          if (cmd === "clear") {
+            resetAgentSession(aid);
+          } else if (cmd === "plan") {
+            agentSessions[aid].permissionMode = aid === "claude" ? "plan" : "read-only";
+            persistAgentPrefs(aid);
+            renderPreview();
+          } else if (cmd === "accept") {
+            agentSessions[aid].permissionMode = aid === "claude" ? "acceptEdits" : "workspace-write";
+            persistAgentPrefs(aid);
+            renderPreview();
+          } else if (cmd === "review") {
+            void sendAgentChatPrompt("Please review the current file for bugs, edge cases, and improvements.", aid);
+          } else if (cmd === "explain") {
+            void sendAgentChatPrompt("Please explain how the selected code works step by step.", aid);
+          }
           return;
         }
         case "agent-upload-local": {
@@ -6665,6 +7052,14 @@ function bindEvents(): void {
       agentAttachMenuFor = null;
       renderPreview();
     }
+    if (agentSlashMenuFor && !target.closest(".agent-attach-anchor")) {
+      agentSlashMenuFor = null;
+      renderPreview();
+    }
+    if (agentModelPickerFor && !target.closest(".cc-model-anchor")) {
+      agentModelPickerFor = null;
+      renderPreview();
+    }
 
     const rowEl = target.closest<HTMLElement>("[data-row-path]");
     if (rowEl) {
@@ -6678,7 +7073,14 @@ function bindEvents(): void {
 
   rootEl.addEventListener("change", (ev) => {
     const target = ev.target as HTMLSelectElement;
-    if (target.id === "ft-remote-select") {
+    if (target.id === "ft-lang-select") {
+      const nextLang = target.value as UiLang;
+      if (["zh", "en", "ja", "ko"].includes(nextLang)) {
+        uiLang = nextLang;
+        void persistPatch({ lang: nextLang });
+        renderAll(true);
+      }
+    } else if (target.id === "ft-remote-select") {
       void onProfileSelectChange(target.value);
     } else if (target.id === "ft-nb-python") {
       selectedPythonPath = target.value || "python3";
@@ -6733,7 +7135,19 @@ function bindEvents(): void {
     else if (target.id === "ssh-key") sshDraft.identityFile = target.value;
     else if (target.id === "ft-nb-manual-url") manualJupyterUrl = target.value;
     else if (target.id === "ft-nb-manual-token") manualJupyterToken = target.value;
-    else if (target.dataset.agentHistSearch) {
+    else if (target.dataset.agentModelFilter) {
+      const aid = target.dataset.agentModelFilter as "claude" | "codex";
+      const pos = target.selectionStart ?? target.value.length;
+      agentModelFilter = target.value;
+      renderPreview();
+      requestAnimationFrame(() => {
+        const el = document.querySelector<HTMLInputElement>(`input[data-agent-model-filter="${aid}"]`);
+        if (el) {
+          el.focus();
+          el.setSelectionRange(pos, pos);
+        }
+      });
+    } else if (target.dataset.agentHistSearch) {
       const aid = target.dataset.agentHistSearch as "claude" | "codex";
       const pos = target.selectionStart ?? target.value.length;
       agentHistory[aid].query = target.value;
@@ -6817,6 +7231,12 @@ function bindEvents(): void {
         nbEditingMdCells.delete(idx);
         renderPreview();
       }
+      return;
+    }
+    if (target.dataset.agentInput && ev.key === "Tab" && ev.shiftKey) {
+      ev.preventDefault();
+      const aid = target.dataset.agentInput as "claude" | "codex";
+      cycleAgentPermissionMode(aid);
       return;
     }
     if (target.dataset.agentInput && ev.key === "Enter" && !ev.shiftKey && !ev.isComposing) {
@@ -6974,8 +7394,72 @@ function bindEvents(): void {
     }
   });
 
-  // Drag & drop any files onto Agent Chat composer card
+  // VS Code-style Tab Drag-and-Drop (reorder, cross-group move, drag-to-split)
+  const clearWbDragVisuals = () => {
+    rootEl
+      .querySelectorAll(".wb-tab.dragging, .wb-tab.drop-before, .wb-tab.drop-after, .wb-group-tabbar.drop-bar-active")
+      .forEach((el) =>
+        el.classList.remove("dragging", "drop-before", "drop-after", "drop-bar-active")
+      );
+    rootEl.querySelectorAll<HTMLElement>(".wb-drop-overlay").forEach((el) => {
+      el.className = "wb-drop-overlay";
+    });
+  };
+
+  rootEl.addEventListener("dragstart", (ev) => {
+    const tabEl = (ev.target as HTMLElement)?.closest<HTMLElement>(".wb-tab[data-drag-tab-id]");
+    if (!tabEl) return;
+    draggingWbTabId = tabEl.dataset.dragTabId || null;
+    if (!draggingWbTabId) return;
+    tabEl.classList.add("dragging");
+    if (ev.dataTransfer) {
+      ev.dataTransfer.effectAllowed = "move";
+      ev.dataTransfer.setData("text/x-ft-tab", draggingWbTabId);
+    }
+  });
+
+  rootEl.addEventListener("dragend", () => {
+    draggingWbTabId = null;
+    clearWbDragVisuals();
+  });
+
+  // Drag & drop any files onto Agent Chat composer card OR drag workbench tabs to reorder/split
   rootEl.addEventListener("dragover", (ev) => {
+    if (draggingWbTabId) {
+      const target = ev.target as HTMLElement;
+      const hoverTab = target.closest<HTMLElement>(".wb-tab[data-drag-tab-id]");
+      const dropBar = target.closest<HTMLElement>("[data-wb-drop-bar]");
+      const dropPane = target.closest<HTMLElement>("[data-wb-drop-pane]");
+      if (hoverTab || dropBar || dropPane) {
+        ev.preventDefault();
+        if (ev.dataTransfer) ev.dataTransfer.dropEffect = "move";
+        clearWbDragVisuals();
+        if (hoverTab && hoverTab.dataset.dragTabId !== draggingWbTabId) {
+          const r = hoverTab.getBoundingClientRect();
+          const after = ev.clientX > r.left + r.width / 2;
+          hoverTab.classList.add(after ? "drop-after" : "drop-before");
+        } else if (dropBar) {
+          dropBar.closest(".wb-group-tabbar")?.classList.add("drop-bar-active");
+        } else if (dropPane) {
+          const grp = Number(dropPane.dataset.wbDropPane);
+          const ov = dropPane.querySelector<HTMLElement>(".wb-drop-overlay");
+          if (ov) {
+            const r = dropPane.getBoundingClientRect();
+            const relX = (ev.clientX - r.left) / Math.max(1, r.width);
+            if (!hasRightGroup() && relX > 0.62) {
+              ov.className = "wb-drop-overlay active zone-right";
+            } else if (!hasRightGroup() && relX < 0.32 && getGroupTabs(0).length > 1) {
+              ov.className = "wb-drop-overlay active zone-left";
+            } else {
+              ov.className = "wb-drop-overlay active zone-full";
+            }
+          }
+          void grp;
+        }
+      }
+      return;
+    }
+
     const card = (ev.target as HTMLElement)?.closest<HTMLElement>("[data-agent-drop]");
     if (!card) return;
     ev.preventDefault();
@@ -6991,6 +7475,59 @@ function bindEvents(): void {
   });
 
   rootEl.addEventListener("drop", (ev) => {
+    if (draggingWbTabId) {
+      const draggedId = draggingWbTabId;
+      draggingWbTabId = null;
+      const target = ev.target as HTMLElement;
+      const hoverTab = target.closest<HTMLElement>(".wb-tab[data-drag-tab-id]");
+      const dropBar = target.closest<HTMLElement>("[data-wb-drop-bar]");
+      const dropPane = target.closest<HTMLElement>("[data-wb-drop-pane]");
+      clearWbDragVisuals();
+
+      if (hoverTab) {
+        ev.preventDefault();
+        const targetId = hoverTab.dataset.dragTabId!;
+        const targetGrp: 0 | 1 = hoverTab.dataset.dragGrp === "1" ? 1 : 0;
+        const r = hoverTab.getBoundingClientRect();
+        const after = ev.clientX > r.left + r.width / 2;
+        moveWorkbenchTab(draggedId, targetGrp, targetId, after);
+        return;
+      }
+      if (dropBar) {
+        ev.preventDefault();
+        const targetGrp: 0 | 1 = dropBar.dataset.wbDropBar === "1" ? 1 : 0;
+        moveWorkbenchTab(draggedId, targetGrp);
+        return;
+      }
+      if (dropPane) {
+        ev.preventDefault();
+        const paneGrp: 0 | 1 = dropPane.dataset.wbDropPane === "1" ? 1 : 0;
+        const r = dropPane.getBoundingClientRect();
+        const relX = (ev.clientX - r.left) / Math.max(1, r.width);
+        if (!hasRightGroup() && relX > 0.62) {
+          moveWorkbenchTab(draggedId, 1);
+        } else if (!hasRightGroup() && relX < 0.32 && getGroupTabs(0).length > 1) {
+          // Put dragged tab on left, move other tabs to right
+          for (const other of getGroupTabs(0)) {
+            if (other.id !== draggedId) other.groupIdx = 1;
+          }
+          const dragged = getTab(draggedId);
+          if (dragged) dragged.groupIdx = 0;
+          primaryTabId = draggedId;
+          secondaryTabId = getGroupTabs(1)[0]?.id || null;
+          focusedSlot = "primary";
+          normalizeWorkbenchGroups();
+          syncLegacyFileAliases();
+          renderPreview();
+          scheduleSaveWorkspaceSnapshot();
+        } else {
+          moveWorkbenchTab(draggedId, paneGrp);
+        }
+        return;
+      }
+      return;
+    }
+
     const card = (ev.target as HTMLElement)?.closest<HTMLElement>("[data-agent-drop]");
     if (!card) return;
     ev.preventDefault();

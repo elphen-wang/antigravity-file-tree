@@ -104,6 +104,7 @@ function sanitizeWorkspaceSnapshots(raw: unknown): Record<string, WorkspaceSnaps
             ...(t.agentId === "claude" || t.agentId === "codex" ? { agentId: t.agentId } : {}),
             ...(typeof t.sessionId === "string" ? { sessionId: t.sessionId } : {}),
             ...(typeof t.sessionTitle === "string" ? { sessionTitle: t.sessionTitle } : {}),
+            ...(t.groupIdx === 0 || t.groupIdx === 1 ? { groupIdx: t.groupIdx } : {}),
           }))
       : [];
     const expandedDirs = Array.isArray(obj.expandedDirs)
@@ -157,6 +158,10 @@ export async function loadState(dataDir: string): Promise<PersistedState> {
       pythonByHost: sanitizeStringRecord(parsed.pythonByHost),
       agentPrefs: sanitizeAgentPrefs(parsed.agentPrefs),
       workspaceSnapshots: sanitizeWorkspaceSnapshots(parsed.workspaceSnapshots),
+      lang:
+        parsed.lang && ["zh", "en", "ja", "ko"].includes(parsed.lang)
+          ? parsed.lang
+          : "zh",
       previewDock:
         parsed.previewDock && ["right", "bottom", "top", "left"].includes(parsed.previewDock)
           ? parsed.previewDock

@@ -1,6 +1,7 @@
 export type SourceMode = "local" | "remote";
 export type DockPosition = "right" | "bottom" | "top" | "left";
 export type TermDockPosition = "bottom" | "top" | "right";
+export type UiLang = "zh" | "en" | "ja" | "ko";
 
 export interface RemoteTarget {
   host: string;
@@ -231,6 +232,7 @@ export interface SavedWorkbenchTab {
   agentId?: "claude" | "codex";
   sessionId?: string;
   sessionTitle?: string;
+  groupIdx?: 0 | 1;
 }
 
 export interface WorkspaceSnapshot {
@@ -269,6 +271,7 @@ export interface PersistedState {
   pythonByHost: Record<string, string>;
   agentPrefs?: Record<string, AgentPreference>;
   workspaceSnapshots?: Record<string, WorkspaceSnapshot>;
+  lang?: UiLang;
   previewDock?: DockPosition;
   termDock?: TermDockPosition;
 }
