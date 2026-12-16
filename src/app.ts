@@ -293,6 +293,7 @@ let fileWatchInFlight = false;
 let lastRenderedPdfPath = "";
 let pendingPdfScrollRestore: { slot: "primary" | "secondary"; path: string; scrollTop: number } | null = null;
 const pdfAutoRetryCount = new Map<string, number>();
+const dirMtimeMap = new Map<string, number>();
 
 let openTabs: WorkbenchTab[] = [];
 let primaryTabId: string | null = null;
@@ -2715,6 +2716,7 @@ function clearTreeState(): void {
   expandedSet.clear();
   loadingSet.clear();
   dirErrorMap.clear();
+  dirMtimeMap.clear();
   searchResult = null;
   selectedPath = null;
   clearPreviewState();
@@ -2952,6 +2954,7 @@ async function loadRoot(targetPath: string, saveHistory = true): Promise<void> {
     expandedSet.clear();
     loadingSet.clear();
     dirErrorMap.clear();
+    dirMtimeMap.clear();
     rootPath = res.path;
     parentPath = res.parentPath;
     totalRootCount = res.totalCount;
@@ -6173,6 +6176,18 @@ async function refreshSingleOpenFileTab(tab: WorkbenchTab, silent = false): Prom
     tab.fileError = undefined;
     tab.lastNotifiedMtimeMs = Math.round(res.mtimeMs || 0);
 
+    // Sync updated file size/mtime into the file tree entry if visible
+    const parentDir = targetPath.slice(0, Math.max(1, targetPath.lastIndexOf("/")));
+    const siblings = childrenMap.get(parentDir);
+    if (siblings) {
+      const entry = siblings.find((e) => e.path === targetPath);
+      if (entry && (entry.size !== res.size || entry.mtimeMs !== res.mtimeMs)) {
+        entry.size = res.size;
+        if (res.mtimeMs) entry.mtimeMs = res.mtimeMs;
+        renderTree();
+      }
+    }
+
     const isVisible = primaryTabId === tab.id || secondaryTabId === tab.id;
     if (isVisible) {
       syncLegacyFileAliases();
@@ -6195,16 +6210,26 @@ async function pollOpenFilesForChanges(): Promise<void> {
   const watchTabs = openTabs.filter(
     (t) => t.kind === "file" && t.path && t.fileData && !t.fileLoading
   );
-  if (watchTabs.length === 0) return;
+  const watchDirs: string[] = [];
+  if (rootPath && childrenMap.has(rootPath) && !rootLoading) {
+    watchDirs.push(rootPath);
+    for (const d of expandedSet) {
+      if (d !== rootPath && childrenMap.has(d) && !loadingSet.has(d)) {
+        watchDirs.push(d);
+        if (watchDirs.length >= 40) break;
+      }
+    }
+  }
+  if (watchTabs.length === 0 && watchDirs.length === 0) return;
 
   const reqMode = mode;
   const reqHost = activeRemote?.host;
-  const paths = watchTabs.map((t) => t.path!);
+  const allPaths = Array.from(new Set([...watchTabs.map((t) => t.path!), ...watchDirs])).slice(0, 80);
   fileWatchInFlight = true;
   try {
     const res = await callTool<StatFilesResult>("ft_stat_files", {
       mode: reqMode,
-      paths,
+      paths: allPaths,
       ...(reqMode === "remote" && activeRemote ? { remote: activeRemote } : {}),
     });
     if (mode !== reqMode || (reqMode === "remote" && activeRemote?.host !== reqHost)) return;
@@ -6214,7 +6239,7 @@ async function pollOpenFilesForChanges(): Promise<void> {
       const p = tab.path!;
       const st = res.stats?.[p];
       const cur = tab.fileData;
-      if (!st || !st.exists || !cur) continue;
+      if (!st || !st.exists || st.isDir || !cur) continue;
       // Skip 0-byte transient truncations during atomic/LaTeX rewrites
       if (st.size === 0 && cur.size > 0) continue;
       const prevMtime = Math.round(cur.mtimeMs || 0);
@@ -6226,12 +6251,61 @@ async function pollOpenFilesForChanges(): Promise<void> {
       changedTabs.push(tab);
     }
 
-    if (changedTabs.length > 0) {
+    const changedDirs: string[] = [];
+    let treeMutated = false;
+    for (const d of watchDirs) {
+      const st = res.stats?.[d];
+      if (!st || !st.exists || !st.isDir) {
+        if (d !== rootPath) {
+          expandedSet.delete(d);
+          childrenMap.delete(d);
+          dirMtimeMap.delete(d);
+          treeMutated = true;
+        }
+        continue;
+      }
+      const prevDirMtime = dirMtimeMap.get(d);
+      if (prevDirMtime === undefined) {
+        dirMtimeMap.set(d, st.mtimeMs);
+      } else if (st.mtimeMs > 0 && Math.abs(st.mtimeMs - prevDirMtime) >= 1) {
+        dirMtimeMap.set(d, st.mtimeMs);
+        changedDirs.push(d);
+      }
+    }
+
+    if (changedTabs.length > 0 || changedDirs.length > 0) {
       // Brief debounce so LaTeX / matplotlib / AI multi-chunk writes finish flushing
       await new Promise((r) => window.setTimeout(r, 220));
-      for (const tab of changedTabs) {
-        await refreshSingleOpenFileTab(tab, false);
+    }
+
+    for (const d of changedDirs) {
+      if (mode !== reqMode || (reqMode === "remote" && activeRemote?.host !== reqHost)) return;
+      try {
+        const listRes = await callTool<ListDirResult>("ft_list_dir", {
+          mode: reqMode,
+          path: d,
+          showHidden: persisted.showHidden,
+          ...(reqMode === "remote" && activeRemote ? { remote: activeRemote } : {}),
+        });
+        if (mode !== reqMode || (reqMode === "remote" && activeRemote?.host !== reqHost)) return;
+        childrenMap.set(d, listRes.entries || []);
+        if (d === rootPath) {
+          totalRootCount = listRes.totalCount;
+          rootTruncated = listRes.truncated;
+        }
+        treeMutated = true;
+      } catch {
+        // ignore transient dir read error
       }
+    }
+
+    if (treeMutated) {
+      renderTree();
+      renderTreeHeaderAndFooter();
+    }
+
+    for (const tab of changedTabs) {
+      await refreshSingleOpenFileTab(tab, false);
     }
   } catch {
     // non-fatal background poll error
@@ -7987,14 +8061,16 @@ function bindEvents(): void {
   rootEl.addEventListener("contextmenu", (ev) => {
     const target = ev.target as HTMLElement | null;
     if (!target) return;
-    const row = target.closest<HTMLElement>("[data-row-path]");
-    if (row && row.dataset.rowPath) {
-      ev.preventDefault();
-      const rowPath = row.dataset.rowPath;
-      const isDir = row.dataset.rowIsdir === "1";
-      const name = rowPath.split("/").filter(Boolean).pop() || rowPath;
-      openContextMenu({ x: ev.clientX, y: ev.clientY, path: rowPath, name, isDir });
-      return;
+    const row = target.closest<HTMLElement>("[data-row-path], [data-hit-path]");
+    if (row) {
+      const rowPath = row.dataset.rowPath || row.dataset.hitPath;
+      if (rowPath) {
+        ev.preventDefault();
+        const isDir = (row.dataset.rowIsdir || row.dataset.hitIsdir) === "1";
+        const name = rowPath.split("/").filter(Boolean).pop() || rowPath;
+        openContextMenu({ x: ev.clientX, y: ev.clientY, path: rowPath, name, isDir });
+        return;
+      }
     }
     const wbTab = target.closest<HTMLElement>(".wb-tab[data-tab-id]");
     if (wbTab && wbTab.dataset.tabId) {

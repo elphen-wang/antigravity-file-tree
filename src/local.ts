@@ -440,19 +440,20 @@ export async function searchLocalTree(
 
 export async function statLocalFiles(paths: string[]): Promise<StatFilesResult> {
   const stats: Record<string, FileStatEntry> = {};
-  const unique = Array.from(new Set(paths.filter(Boolean))).slice(0, 40);
+  const unique = Array.from(new Set(paths.filter(Boolean))).slice(0, 80);
   await Promise.all(
     unique.map(async (p) => {
       try {
         const resolved = expandLocalPath(p);
         const st = await fs.stat(resolved);
         stats[p] = {
-          exists: !st.isDirectory(),
+          exists: true,
+          isDir: st.isDirectory(),
           size: st.size,
           mtimeMs: Math.round(st.mtimeMs),
         };
       } catch {
-        stats[p] = { exists: false, size: 0, mtimeMs: 0 };
+        stats[p] = { exists: false, isDir: false, size: 0, mtimeMs: 0 };
       }
     })
   );

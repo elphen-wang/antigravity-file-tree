@@ -80,6 +80,7 @@ export interface FilePreviewResult {
 
 export interface FileStatEntry {
   exists: boolean;
+  isDir?: boolean;
   size: number;
   mtimeMs: number;
 }

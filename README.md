@@ -38,6 +38,8 @@ Switch interface languages instantly from the top bar (`🌐`), browse past Clau
   - Auto-discovers hosts from `~/.ssh/config` (including `Include` directives) plus custom SSH profiles.
   - Project root auto-discovery, per-host default root, and **Home Favorites** for 1-click connect & jump.
   - **Workspace Snapshot Auto-Restore**: automatically saves and restores expanded folders, open editor groups/tabs, and active Claude Code / Codex sessions when revisiting a favorite.
+  - **Live Auto-Refresh (File Tree & Open Files/PDFs)**: automatically watches the root & expanded folders plus all open file tabs (local every 2s, remote SSH every 3.5s, plus on focus and after AI turns) — newly created/deleted/renamed files appear in the tree without collapsing folders, and updated PDFs, code, images, Markdown, and Notebooks reload automatically while preserving scroll position and protecting unsaved `.ipynb` edits.
+  - **Right-Click Context Menu & File Info Modal**: right-click any tree item, search result, or open file tab to inspect full metadata (`ℹ File Info`: path, exact bytes, line/item count, Unix permissions, owner/group, timestamps, symlink target), copy path, reload, open terminal, or attach to chat.
   - Real-time tree filtering and recursive deep filename search (`Enter`).
 - **VS Code-Style Editor Groups & Full Tab Drag-and-Drop**
   - Independent Left / Right Editor Groups (`◫`) with dedicated tab bars — splitting splits your active editor cleanly without hijacking your workflow.
@@ -52,7 +54,7 @@ Switch interface languages instantly from the top bar (`🌐`), browse past Clau
 - **Multi-Language Internationalization**
   - Instant switching between **简体中文** (default), **English**, **日本語**, and **한국어**, persisted across sessions.
 - **Interactive Jupyter Notebook (`.ipynb`) Runner**
-  - Sticky toolbar (`Run Cell`, `Run Below`, `Run All`, `Run Above`, `+ Code`, `+ MD`, `Restart`, `Save`), hover-to-insert cell dividers, and hover-floating plot **Copy / Zoom**.
+  - Sticky toolbar (`Run Cell`, `Run Below`, `Run All`, `Run Above`, `+ Code`, `+ MD`, `Restart`, `Save`), **sticky cell headers** while scrolling long cells, hover-to-insert cell dividers, and hover-floating plot **Copy / Zoom**.
   - Per-cell **Run Time & Duration bar** directly between code and output (live ticking timer while running, persisted to `cell.metadata.execution`).
   - Dual execution engines: **Built-in persistent Python kernel** (`.venv`, Conda, Jupyter kernelspecs) and **Live Server Jupyter** (REST + WebSocket + 1-click SSH `-L` tunnel).
 - **Rich File Preview & Multi-Tab PTY Terminal**

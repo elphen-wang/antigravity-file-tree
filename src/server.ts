@@ -417,7 +417,7 @@ registerAppTool(
 
 const statFilesSchema = z.object({
   mode: z.enum(["local", "remote"]),
-  paths: z.array(z.string().min(1)).max(40),
+  paths: z.array(z.string().min(1)).max(80),
   remote: remoteTargetSchema.optional(),
 });
 

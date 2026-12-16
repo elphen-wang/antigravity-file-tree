@@ -37046,19 +37046,20 @@ async function searchLocalTree(rootInput, query, showHidden) {
 }
 async function statLocalFiles(paths) {
   const stats = {};
-  const unique = Array.from(new Set(paths.filter(Boolean))).slice(0, 40);
+  const unique = Array.from(new Set(paths.filter(Boolean))).slice(0, 80);
   await Promise.all(
     unique.map(async (p) => {
       try {
         const resolved = expandLocalPath(p);
         const st = await fs.stat(resolved);
         stats[p] = {
-          exists: !st.isDirectory(),
+          exists: true,
+          isDir: st.isDirectory(),
           size: st.size,
           mtimeMs: Math.round(st.mtimeMs)
         };
       } catch {
-        stats[p] = { exists: false, size: 0, mtimeMs: 0 };
+        stats[p] = { exists: false, isDir: false, size: 0, mtimeMs: 0 };
       }
     })
   );
@@ -37952,9 +37953,9 @@ var REMOTE_STAT_SCRIPT = [
   "    try:",
   "        st = os.stat(p)",
   "        is_dir = os.path.isdir(p)",
-  '        out[raw] = {"exists": (not is_dir), "size": st.st_size, "mtimeMs": int(st.st_mtime * 1000)}',
+  '        out[raw] = {"exists": True, "isDir": is_dir, "size": st.st_size, "mtimeMs": int(st.st_mtime * 1000)}',
   "    except OSError:",
-  '        out[raw] = {"exists": False, "size": 0, "mtimeMs": 0}',
+  '        out[raw] = {"exists": False, "isDir": False, "size": 0, "mtimeMs": 0}',
   "print(json.dumps(out))",
   "PYEOF",
   "  exit $?",
@@ -37962,7 +37963,7 @@ var REMOTE_STAT_SCRIPT = [
   'echo "{}"'
 ].join("\n");
 async function statRemoteFiles(target, paths) {
-  const unique = Array.from(new Set(paths.filter(Boolean))).slice(0, 40);
+  const unique = Array.from(new Set(paths.filter(Boolean))).slice(0, 80);
   if (unique.length === 0) return { mode: "remote", stats: {} };
   const { stdout } = await runSshScript(target, REMOTE_STAT_SCRIPT, unique, 8e3);
   const trimmed = stdout.trim();
@@ -41389,7 +41390,7 @@ registerAppTool(
 );
 var statFilesSchema = external_exports.object({
   mode: external_exports.enum(["local", "remote"]),
-  paths: external_exports.array(external_exports.string().min(1)).max(40),
+  paths: external_exports.array(external_exports.string().min(1)).max(80),
   remote: remoteTargetSchema.optional()
 });
 registerAppTool(

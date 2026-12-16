@@ -954,9 +954,9 @@ const REMOTE_STAT_SCRIPT = [
   '    try:',
   '        st = os.stat(p)',
   '        is_dir = os.path.isdir(p)',
-  '        out[raw] = {"exists": (not is_dir), "size": st.st_size, "mtimeMs": int(st.st_mtime * 1000)}',
+  '        out[raw] = {"exists": True, "isDir": is_dir, "size": st.st_size, "mtimeMs": int(st.st_mtime * 1000)}',
   '    except OSError:',
-  '        out[raw] = {"exists": False, "size": 0, "mtimeMs": 0}',
+  '        out[raw] = {"exists": False, "isDir": False, "size": 0, "mtimeMs": 0}',
   'print(json.dumps(out))',
   'PYEOF',
   '  exit $?',
@@ -968,7 +968,7 @@ export async function statRemoteFiles(
   target: RemoteTarget,
   paths: string[]
 ): Promise<StatFilesResult> {
-  const unique = Array.from(new Set(paths.filter(Boolean))).slice(0, 40);
+  const unique = Array.from(new Set(paths.filter(Boolean))).slice(0, 80);
   if (unique.length === 0) return { mode: "remote", stats: {} };
   const { stdout } = await runSshScript(target, REMOTE_STAT_SCRIPT, unique, 8000);
   const trimmed = stdout.trim();
