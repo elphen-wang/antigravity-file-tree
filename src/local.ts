@@ -3,12 +3,15 @@ import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import * as os from "node:os";
 import type {
+  FileInfoResult,
   FilePreviewResult,
+  FileStatEntry,
   ListDirResult,
   QuickRoot,
   SearchHit,
   SearchTreeResult,
   StagedUploadResult,
+  StatFilesResult,
   TreeEntry,
 } from "./types.js";
 
@@ -432,5 +435,109 @@ export async function searchLocalTree(
     query,
     hits,
     truncated,
+  };
+}
+
+export async function statLocalFiles(paths: string[]): Promise<StatFilesResult> {
+  const stats: Record<string, FileStatEntry> = {};
+  const unique = Array.from(new Set(paths.filter(Boolean))).slice(0, 40);
+  await Promise.all(
+    unique.map(async (p) => {
+      try {
+        const resolved = expandLocalPath(p);
+        const st = await fs.stat(resolved);
+        stats[p] = {
+          exists: !st.isDirectory(),
+          size: st.size,
+          mtimeMs: Math.round(st.mtimeMs),
+        };
+      } catch {
+        stats[p] = { exists: false, size: 0, mtimeMs: 0 };
+      }
+    })
+  );
+  return { mode: "local", stats };
+}
+
+function formatUnixPermissions(modeBits: number, isDir: boolean, isSymlink: boolean): {
+  permissions: string;
+  modeOctal: string;
+} {
+  const lead = isSymlink ? "l" : isDir ? "d" : "-";
+  const chars = "rwxrwxrwx";
+  let perms = lead;
+  for (let i = 0; i < 9; i++) {
+    perms += modeBits & (1 << (8 - i)) ? chars[i] : "-";
+  }
+  const modeOctal = (modeBits & 0o7777).toString(8).padStart(4, "0");
+  return { permissions: perms, modeOctal };
+}
+
+export async function getLocalFileInfo(inputPath: string): Promise<FileInfoResult> {
+  const resolved = expandLocalPath(inputPath);
+  const lst = await fs.lstat(resolved);
+  const isSymlink = lst.isSymbolicLink();
+  let symlinkTarget: string | undefined;
+  let st = lst;
+  if (isSymlink) {
+    try {
+      symlinkTarget = await fs.readlink(resolved);
+    } catch {
+      // ignore
+    }
+    try {
+      st = await fs.stat(resolved);
+    } catch {
+      st = lst;
+    }
+  }
+  const isDir = st.isDirectory();
+  const type: FileInfoResult["type"] = isSymlink ? "symlink" : isDir ? "dir" : "file";
+  const name = path.basename(resolved) || resolved;
+  const parentDir = path.dirname(resolved);
+  const ext = !isDir ? path.extname(name).toLowerCase() : "";
+  const { permissions, modeOctal } = formatUnixPermissions(lst.mode, isDir, isSymlink);
+
+  let childCount: number | undefined;
+  let lineCount: number | undefined;
+  if (isDir) {
+    try {
+      const items = await fs.readdir(resolved);
+      childCount = items.length;
+    } catch {
+      // ignore
+    }
+  } else if (st.size <= 2 * 1024 * 1024) {
+    try {
+      const buf = await fs.readFile(resolved);
+      const sample = buf.subarray(0, Math.min(8192, buf.length));
+      if (!sample.includes(0)) {
+        const txt = buf.toString("utf8");
+        lineCount = txt.length === 0 ? 0 : txt.replace(/\r?\n$/, "").split(/\r?\n/).length;
+      }
+    } catch {
+      // ignore
+    }
+  }
+
+  return {
+    mode: "local",
+    path: resolved,
+    name,
+    parentDir,
+    type,
+    symlinkTarget,
+    size: st.size,
+    mtimeMs: Math.round(st.mtimeMs),
+    atimeMs: Math.round(st.atimeMs),
+    ctimeMs: Math.round(st.ctimeMs),
+    birthtimeMs: st.birthtimeMs ? Math.round(st.birthtimeMs) : undefined,
+    permissions,
+    modeOctal,
+    owner: typeof st.uid === "number" ? `uid:${st.uid}` : undefined,
+    group: typeof st.gid === "number" ? `gid:${st.gid}` : undefined,
+    extension: ext || undefined,
+    lineCount,
+    childCount,
   };
 }

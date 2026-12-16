@@ -3360,3 +3360,151 @@ body {
 
 .badge.local { background: var(--info-bg); color: var(--accent); }
 .badge.remote { background: var(--success-bg); color: var(--success); }
+
+/* Right-Click Context Menu & File Info Modal */
+.ft-ctx-menu {
+  position: fixed;
+  z-index: 120;
+  min-width: 176px;
+  padding: 4px;
+  border-radius: 8px;
+  border: 1px solid var(--border-1);
+  background: var(--bg-2);
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.42);
+  display: none;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.ft-ctx-menu.open {
+  display: flex;
+}
+
+.ft-ctx-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  border: none;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--fg-1);
+  font: inherit;
+  font-size: 12px;
+  padding: 6px 9px;
+  cursor: pointer;
+  text-align: left;
+  white-space: nowrap;
+}
+
+.ft-ctx-item:hover {
+  background: var(--bg-3);
+}
+
+.ft-ctx-sep {
+  height: 1px;
+  margin: 3px 6px;
+  background: var(--border-2);
+}
+
+.ft-info-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 130;
+  background: rgba(0, 0, 0, 0.48);
+  display: none;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+}
+
+.ft-info-backdrop.open {
+  display: flex;
+}
+
+.ft-info-card {
+  width: min(460px, 100%);
+  max-height: 86vh;
+  display: flex;
+  flex-direction: column;
+  border-radius: 10px;
+  border: 1px solid var(--border-1);
+  background: var(--bg-2);
+  box-shadow: 0 18px 48px rgba(0, 0, 0, 0.52);
+  overflow: hidden;
+}
+
+.ft-info-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--border-2);
+  background: var(--bg-1);
+}
+
+.ft-info-head-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--fg-1);
+}
+
+.ft-info-head-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ft-info-body {
+  padding: 12px 14px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  font-size: 12px;
+}
+
+.ft-info-grid {
+  display: grid;
+  grid-template-columns: 88px 1fr;
+  gap: 7px 12px;
+  align-items: start;
+}
+
+.ft-info-k {
+  color: var(--fg-3);
+  font-size: 11.5px;
+  user-select: none;
+}
+
+.ft-info-v {
+  color: var(--fg-1);
+  font-size: 12px;
+  word-break: break-all;
+  font-family: var(--font-ui);
+}
+
+.ft-info-v.mono {
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+}
+
+.ft-info-path-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+}
+
+.ft-info-foot {
+  display: flex;
+  justify-content: flex-end;
+  gap: 6px;
+  padding: 8px 14px;
+  border-top: 1px solid var(--border-2);
+  background: var(--bg-1);
+}

@@ -78,6 +78,39 @@ export interface FilePreviewResult {
   host?: string;
 }
 
+export interface FileStatEntry {
+  exists: boolean;
+  size: number;
+  mtimeMs: number;
+}
+
+export interface StatFilesResult {
+  mode: SourceMode;
+  stats: Record<string, FileStatEntry>;
+}
+
+export interface FileInfoResult {
+  mode: SourceMode;
+  path: string;
+  name: string;
+  parentDir: string;
+  type: "file" | "dir" | "symlink";
+  symlinkTarget?: string;
+  size: number;
+  mtimeMs: number;
+  atimeMs: number;
+  ctimeMs: number;
+  birthtimeMs?: number;
+  permissions: string;
+  modeOctal: string;
+  owner?: string;
+  group?: string;
+  extension?: string;
+  lineCount?: number;
+  childCount?: number;
+  host?: string;
+}
+
 export interface SearchHit {
   name: string;
   path: string;

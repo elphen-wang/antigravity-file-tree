@@ -25,6 +25,7 @@ import type {
   Bookmark,
   CodingAgentInfo,
   DockPosition,
+  FileInfoResult,
   FilePreviewResult,
   HostProjectConfig,
   JupyterDiscoverResult,
@@ -43,6 +44,7 @@ import type {
   SearchTreeResult,
   SourceMode,
   StagedUploadResult,
+  StatFilesResult,
   TermDockPosition,
   TreeEntry,
   UiLang,
@@ -264,7 +266,33 @@ interface WorkbenchTab {
   fileLoading?: boolean;
   nbDoc?: NbDocument;
   nbDirty?: boolean;
+  lastNotifiedMtimeMs?: number;
 }
+
+interface ContextMenuState {
+  x: number;
+  y: number;
+  path: string;
+  name: string;
+  isDir: boolean;
+  tabId?: string;
+}
+
+interface FileInfoModalState {
+  loading: boolean;
+  path: string;
+  name: string;
+  info?: FileInfoResult;
+  error?: string;
+}
+
+let ctxMenuState: ContextMenuState | null = null;
+let fileInfoModalState: FileInfoModalState | null = null;
+let fileWatchTimer: number | null = null;
+let fileWatchInFlight = false;
+let lastRenderedPdfPath = "";
+let pendingPdfScrollRestore: { slot: "primary" | "secondary"; path: string; scrollTop: number } | null = null;
+const pdfAutoRetryCount = new Map<string, number>();
 
 let openTabs: WorkbenchTab[] = [];
 let primaryTabId: string | null = null;
@@ -2434,6 +2462,9 @@ function startAgentPolling(agentId: "claude" | "codex", runId: string): void {
         if (isAgentVisibleInWorkbench(agentId)) {
           renderPreview();
         }
+        window.setTimeout(() => {
+          void pollOpenFilesForChanges();
+        }, 350);
       }
     } catch (err) {
       sess.activeRunId = null;
@@ -3534,9 +3565,17 @@ async function saveNotebookFile(): Promise<void> {
       ...(mode === "remote" && activeRemote ? { remote: activeRemote } : {}),
     });
     previewData.content = serialized;
+    previewData.mtimeMs = Date.now();
+    previewData.size = new TextEncoder().encode(serialized).length;
     nbDirty = false;
     const ft = getActiveFileTab();
-    if (ft) ft.nbDirty = false;
+    if (ft) {
+      ft.nbDirty = false;
+      if (ft.fileData) {
+        ft.fileData.mtimeMs = previewData.mtimeMs;
+        ft.fileData.size = previewData.size;
+      }
+    }
     showToast(`已保存 ${previewData.name}`);
   } catch (err) {
     showToast(`保存失败：${err instanceof Error ? err.message : String(err)}`);
@@ -3992,6 +4031,8 @@ function mountShell(): void {
     </div>
     <div id="ft-footer" class="status-footer"></div>
     <div id="ft-toast" class="toast"></div>
+    <div id="ft-ctx-menu" class="ft-ctx-menu" role="menu"></div>
+    <div id="ft-info-modal" class="ft-info-backdrop" role="dialog" aria-modal="true"></div>
     <input id="ft-agent-file-input" type="file" multiple style="display:none" />
   `;
   const stage = document.getElementById("ft-term-stage");
@@ -5678,7 +5719,7 @@ function renderFileTabInner(
   tab: WorkbenchTab,
   slot: "primary" | "secondary",
   isSplit: boolean
-): { html: string; pdfTarget?: { b64: string; path: string } } {
+): { html: string; pdfTarget?: { b64: string; path: string; slot: "primary" | "secondary" } } {
   if (tab.fileLoading) {
     return {
       html: `<div class="preview-placeholder"><span class="spinner"></span><span>正在读取 ${escapeHtml(
@@ -5709,11 +5750,11 @@ function renderFileTabInner(
 
   let stickySubbarHtml = "";
   let bodyHtml = "";
-  let pdfTarget: { b64: string; path: string } | undefined;
+  let pdfTarget: { b64: string; path: string; slot: "primary" | "secondary" } | undefined;
 
   if (isPdf) {
     if (fdata.pdfBase64) {
-      pdfTarget = { b64: fdata.pdfBase64, path: fdata.path };
+      pdfTarget = { b64: fdata.pdfBase64, path: fdata.path, slot };
       stickySubbarHtml = `
         <div class="preview-subbar">
           <span id="ft-pdf-info" style="font-size:11px;color:var(--fg-2)">PDF 渲染中…</span>
@@ -5954,7 +5995,7 @@ function renderPreview(): void {
   const secondaryTab = isSplit ? getTab(secondaryTabId) || g1Tabs[0] : undefined;
   if (secondaryTab) secondaryTabId = secondaryTab.id;
 
-  let pdfToMount: { b64: string; path: string } | undefined;
+  let pdfToMount: { b64: string; path: string; slot: "primary" | "secondary" } | undefined;
 
   let primaryInner = "";
   if (primaryTab.kind === "agent" && primaryTab.agentId) {
@@ -6006,9 +6047,9 @@ function renderPreview(): void {
   `;
 
   const pBody = document.getElementById("ft-preview-body-primary");
-  if (pBody && !pdfToMount) pBody.scrollTop = prevScrollPrimary;
+  if (pBody && (!pdfToMount || pdfToMount.slot !== "primary")) pBody.scrollTop = prevScrollPrimary;
   const sBody = document.getElementById("ft-preview-body-secondary");
-  if (sBody && !pdfToMount) sBody.scrollTop = prevScrollSecondary;
+  if (sBody && (!pdfToMount || pdfToMount.slot !== "secondary")) sBody.scrollTop = prevScrollSecondary;
 
   for (const ag of ["claude", "codex"] as const) {
     const sc = document.getElementById(`ft-agent-scroll-${ag}`);
@@ -6025,22 +6066,385 @@ function renderPreview(): void {
         pdfHandle.destroy();
         pdfHandle = null;
       }
-      const { b64, path: targetPath } = pdfToMount;
+      const { b64, path: targetPath, slot: pdfSlot } = pdfToMount;
+      const savedScrollTop =
+        pendingPdfScrollRestore && pendingPdfScrollRestore.path === targetPath
+          ? pendingPdfScrollRestore.scrollTop
+          : lastRenderedPdfPath === targetPath
+          ? pdfSlot === "primary"
+            ? prevScrollPrimary
+            : prevScrollSecondary
+          : 0;
+      pendingPdfScrollRestore = null;
+      lastRenderedPdfPath = targetPath;
+
       void mountPdfViewer(pagesEl, b64, pdfScale)
         .then((handle) => {
-          if (getActiveFileTab()?.path !== targetPath) {
+          const curPrimary = getTab(primaryTabId);
+          const curSecondary = getTab(secondaryTabId);
+          if (curPrimary?.path !== targetPath && curSecondary?.path !== targetPath) {
             handle.destroy();
             return;
           }
           pdfHandle = handle;
+          pdfAutoRetryCount.delete(targetPath);
           if (infoEl) infoEl.textContent = `共 ${handle.numPages} 页`;
+          if (savedScrollTop > 0) {
+            const pdfBody = document.getElementById(`ft-preview-body-${pdfSlot}`);
+            if (pdfBody) {
+              requestAnimationFrame(() => {
+                pdfBody.scrollTop = savedScrollTop;
+              });
+            }
+          }
         })
         .catch((err) => {
+          const retries = pdfAutoRetryCount.get(targetPath) ?? 0;
+          const tab = openTabs.find((t) => t.kind === "file" && t.path === targetPath);
+          if (tab && retries < 2) {
+            pdfAutoRetryCount.set(targetPath, retries + 1);
+            window.setTimeout(() => {
+              void refreshSingleOpenFileTab(tab, true);
+            }, 900);
+            return;
+          }
           pagesEl.innerHTML = `<div class="banner error">PDF 渲染失败：${escapeHtml(
             err instanceof Error ? err.message : String(err)
           )}</div>`;
         });
     }
+  } else {
+    lastRenderedPdfPath = "";
+  }
+}
+
+// --- Auto-Refresh Open Files (PDF, Code, Markdown, Images, Notebooks) ---
+async function refreshSingleOpenFileTab(tab: WorkbenchTab, silent = false): Promise<void> {
+  if (tab.kind !== "file" || !tab.path) return;
+  if (!openTabs.includes(tab)) return;
+  if (mode === "remote" && (!remoteConnected || !activeRemote)) return;
+
+  const targetPath = tab.path;
+  const reqMode = mode;
+  const reqHost = activeRemote?.host;
+
+  try {
+    const res = await callTool<FilePreviewResult>("ft_read_file", {
+      mode: reqMode,
+      path: targetPath,
+      ...(reqMode === "remote" && activeRemote ? { remote: activeRemote } : {}),
+    });
+    if (mode !== reqMode || (reqMode === "remote" && activeRemote?.host !== reqHost)) return;
+    if (!openTabs.includes(tab)) return;
+
+    if (res.isNotebook && res.content) {
+      if (tab.nbDirty) {
+        const mtime = Math.round(res.mtimeMs || 0);
+        if (tab.lastNotifiedMtimeMs !== mtime) {
+          tab.lastNotifiedMtimeMs = mtime;
+          showToast(tr("diskChangedDirty", { name: tab.title }));
+        }
+        return;
+      }
+      try {
+        tab.nbDoc = parseNotebookContent(res.content);
+        if (activeNbCellIdx >= tab.nbDoc.cells.length) {
+          activeNbCellIdx = Math.max(0, tab.nbDoc.cells.length - 1);
+        }
+      } catch {
+        // Keep current notebook if file is mid-write
+        return;
+      }
+    }
+
+    if (res.isPdf) {
+      const slot: "primary" | "secondary" | null =
+        primaryTabId === tab.id ? "primary" : secondaryTabId === tab.id ? "secondary" : null;
+      if (slot) {
+        const bodyEl = document.getElementById(`ft-preview-body-${slot}`);
+        if (bodyEl) {
+          pendingPdfScrollRestore = { slot, path: targetPath, scrollTop: bodyEl.scrollTop };
+        }
+      }
+    }
+
+    tab.fileData = res;
+    tab.title = res.name;
+    tab.fileError = undefined;
+    tab.lastNotifiedMtimeMs = Math.round(res.mtimeMs || 0);
+
+    const isVisible = primaryTabId === tab.id || secondaryTabId === tab.id;
+    if (isVisible) {
+      syncLegacyFileAliases();
+      renderPreview();
+      if (!silent) {
+        showToast(tr("autoRefreshed", { name: res.name }));
+      }
+    }
+  } catch {
+    // Ignore transient read errors while external process writes file
+  }
+}
+
+async function pollOpenFilesForChanges(): Promise<void> {
+  if (fileWatchInFlight) return;
+  if (detachedState) return;
+  if (document.visibilityState !== "visible") return;
+  if (mode === "remote" && (!remoteConnected || !activeRemote)) return;
+
+  const watchTabs = openTabs.filter(
+    (t) => t.kind === "file" && t.path && t.fileData && !t.fileLoading
+  );
+  if (watchTabs.length === 0) return;
+
+  const reqMode = mode;
+  const reqHost = activeRemote?.host;
+  const paths = watchTabs.map((t) => t.path!);
+  fileWatchInFlight = true;
+  try {
+    const res = await callTool<StatFilesResult>("ft_stat_files", {
+      mode: reqMode,
+      paths,
+      ...(reqMode === "remote" && activeRemote ? { remote: activeRemote } : {}),
+    });
+    if (mode !== reqMode || (reqMode === "remote" && activeRemote?.host !== reqHost)) return;
+
+    const changedTabs: WorkbenchTab[] = [];
+    for (const tab of watchTabs) {
+      const p = tab.path!;
+      const st = res.stats?.[p];
+      const cur = tab.fileData;
+      if (!st || !st.exists || !cur) continue;
+      // Skip 0-byte transient truncations during atomic/LaTeX rewrites
+      if (st.size === 0 && cur.size > 0) continue;
+      const prevMtime = Math.round(cur.mtimeMs || 0);
+      const changed =
+        (st.mtimeMs > 0 && prevMtime > 0 && Math.abs(st.mtimeMs - prevMtime) >= 1) ||
+        st.size !== cur.size;
+      if (!changed) continue;
+      if (tab.nbDirty && tab.lastNotifiedMtimeMs === st.mtimeMs) continue;
+      changedTabs.push(tab);
+    }
+
+    if (changedTabs.length > 0) {
+      // Brief debounce so LaTeX / matplotlib / AI multi-chunk writes finish flushing
+      await new Promise((r) => window.setTimeout(r, 220));
+      for (const tab of changedTabs) {
+        await refreshSingleOpenFileTab(tab, false);
+      }
+    }
+  } catch {
+    // non-fatal background poll error
+  } finally {
+    fileWatchInFlight = false;
+  }
+}
+
+function startFileAutoRefreshWatcher(): void {
+  if (fileWatchTimer !== null) {
+    window.clearTimeout(fileWatchTimer);
+    fileWatchTimer = null;
+  }
+  const loop = async () => {
+    await pollOpenFilesForChanges();
+    const delay = mode === "remote" ? 3500 : 2000;
+    fileWatchTimer = window.setTimeout(() => {
+      void loop();
+    }, delay);
+  };
+  fileWatchTimer = window.setTimeout(() => {
+    void loop();
+  }, 2500);
+}
+
+// --- Right-Click Context Menu & File Info Modal ---
+function formatFullDateTime(ms?: number): string {
+  if (!ms || ms <= 0) return "—";
+  const d = new Date(ms);
+  if (Number.isNaN(d.getTime())) return "—";
+  const pad = (v: number) => String(v).padStart(2, "0");
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(
+    d.getMinutes()
+  )}:${pad(d.getSeconds())}`;
+}
+
+function closeContextMenu(): void {
+  ctxMenuState = null;
+  const menu = document.getElementById("ft-ctx-menu");
+  if (menu) {
+    menu.classList.remove("open");
+    menu.innerHTML = "";
+  }
+}
+
+function openContextMenu(st: ContextMenuState): void {
+  ctxMenuState = st;
+  const menu = document.getElementById("ft-ctx-menu");
+  if (!menu) return;
+
+  const isOpenFile = !st.isDir && openTabs.some((t) => t.kind === "file" && t.path === st.path);
+  menu.innerHTML = `
+    <button class="ft-ctx-item" data-action="ctx-file-info"><span>ℹ</span><span>${escapeHtml(
+      tr("ctxFileInfo")
+    )}</span></button>
+    <button class="ft-ctx-item" data-action="ctx-copy-path"><span>📋</span><span>${escapeHtml(
+      tr("ctxCopyPath")
+    )}</span></button>
+    ${
+      isOpenFile
+        ? `<button class="ft-ctx-item" data-action="ctx-reload-file"><span>↻</span><span>${escapeHtml(
+            tr("ctxReload")
+          )}</span></button>`
+        : ""
+    }
+    <div class="ft-ctx-sep"></div>
+    <button class="ft-ctx-item" data-action="ctx-open-terminal"><span>⌘</span><span>${escapeHtml(
+      tr("ctxOpenTerminal")
+    )}</span></button>
+    ${
+      !st.isDir && canAttachContext
+        ? `<button class="ft-ctx-item" data-action="ctx-attach-chat"><span>📎</span><span>${escapeHtml(
+            tr("ctxAttachChat")
+          )}</span></button>`
+        : ""
+    }
+  `;
+
+  menu.classList.add("open");
+  const rect = menu.getBoundingClientRect();
+  const maxX = Math.max(8, window.innerWidth - rect.width - 8);
+  const maxY = Math.max(8, window.innerHeight - rect.height - 8);
+  menu.style.left = `${Math.min(st.x, maxX)}px`;
+  menu.style.top = `${Math.min(st.y, maxY)}px`;
+}
+
+function closeFileInfoModal(): void {
+  fileInfoModalState = null;
+  const modal = document.getElementById("ft-info-modal");
+  if (modal) {
+    modal.classList.remove("open");
+    modal.innerHTML = "";
+  }
+}
+
+function renderFileInfoModal(): void {
+  const modal = document.getElementById("ft-info-modal");
+  if (!modal) return;
+  if (!fileInfoModalState) {
+    modal.classList.remove("open");
+    modal.innerHTML = "";
+    return;
+  }
+
+  const st = fileInfoModalState;
+  let bodyHtml = "";
+  if (st.loading) {
+    bodyHtml = `<div class="preview-placeholder" style="min-height:110px"><span class="spinner"></span><span>${escapeHtml(
+      tr("infoLoading")
+    )}</span></div>`;
+  } else if (st.error) {
+    bodyHtml = `<div class="banner error">${escapeHtml(st.error)}</div>`;
+  } else if (st.info) {
+    const info = st.info;
+    const typeLabel =
+      info.type === "dir"
+        ? tr("infoTypeDir")
+        : info.type === "symlink"
+        ? tr("infoTypeSymlink")
+        : `${tr("infoTypeFile")}${info.extension ? ` (${info.extension})` : ""}`;
+    const sizeText = `${formatSize(info.size)} (${info.size.toLocaleString()} B)`;
+    const rows: Array<[string, string, boolean?]> = [
+      [tr("infoType"), typeLabel],
+      [tr("infoSize"), sizeText, true],
+    ];
+    if (typeof info.lineCount === "number") {
+      rows.push([tr("infoLines"), info.lineCount.toLocaleString(), true]);
+    }
+    if (typeof info.childCount === "number") {
+      rows.push([tr("infoChildren"), info.childCount.toLocaleString(), true]);
+    }
+    rows.push([tr("infoPermissions"), `${info.permissions} (${info.modeOctal})`, true]);
+    if (info.owner || info.group) {
+      rows.push([tr("infoOwner"), [info.owner, info.group].filter(Boolean).join(" : "), true]);
+    }
+    rows.push([tr("infoModified"), formatFullDateTime(info.mtimeMs), true]);
+    if (info.birthtimeMs) {
+      rows.push([tr("infoCreated"), formatFullDateTime(info.birthtimeMs), true]);
+    }
+    rows.push([tr("infoAccessed"), formatFullDateTime(info.atimeMs), true]);
+    if (info.symlinkTarget) {
+      rows.push([tr("infoSymlinkTarget"), info.symlinkTarget, true]);
+    }
+
+    bodyHtml = `
+      <div class="ft-info-grid">
+        <div class="ft-info-k">${escapeHtml(tr("infoLocation"))}</div>
+        <div class="ft-info-v mono ft-info-path-row">
+          <span style="flex:1">${escapeHtml(
+            info.mode === "remote" && info.host ? `${info.host}:${info.path}` : info.path
+          )}</span>
+          <button class="mini-btn" data-action="copy-path" data-path="${escapeHtml(
+            info.path
+          )}" title="${escapeHtml(tr("ctxCopyPath"))}">${ICONS.copy}</button>
+        </div>
+        ${rows
+          .map(
+            ([k, v, mono]) => `
+          <div class="ft-info-k">${escapeHtml(k)}</div>
+          <div class="ft-info-v${mono ? " mono" : ""}">${escapeHtml(v)}</div>
+        `
+          )
+          .join("")}
+      </div>
+    `;
+  }
+
+  modal.innerHTML = `
+    <div class="ft-info-card">
+      <div class="ft-info-head">
+        <div class="ft-info-head-title">
+          <span>ℹ</span>
+          <span>${escapeHtml(tr("infoTitle"))}</span>
+          <span style="color:var(--fg-3)">·</span>
+          <span class="ft-info-head-name" title="${escapeHtml(st.name)}">${escapeHtml(st.name)}</span>
+        </div>
+        <button class="icon-btn" data-action="close-file-info" title="${escapeHtml(
+          tr("infoClose")
+        )}">${ICONS.close}</button>
+      </div>
+      <div class="ft-info-body">${bodyHtml}</div>
+      <div class="ft-info-foot">
+        <button class="btn btn-xs btn-primary" data-action="close-file-info">${escapeHtml(
+          tr("infoClose")
+        )}</button>
+      </div>
+    </div>
+  `;
+  modal.classList.add("open");
+}
+
+async function openFileInfoModal(targetPath: string, name?: string): Promise<void> {
+  const displayName = name || targetPath.split("/").filter(Boolean).pop() || targetPath;
+  fileInfoModalState = { loading: true, path: targetPath, name: displayName };
+  renderFileInfoModal();
+  try {
+    const info = await callTool<FileInfoResult>("ft_file_info", {
+      mode,
+      path: targetPath,
+      ...(mode === "remote" && activeRemote ? { remote: activeRemote } : {}),
+    });
+    if (!fileInfoModalState || fileInfoModalState.path !== targetPath) return;
+    fileInfoModalState = { loading: false, path: targetPath, name: info.name, info };
+    renderFileInfoModal();
+  } catch (err) {
+    if (!fileInfoModalState || fileInfoModalState.path !== targetPath) return;
+    fileInfoModalState = {
+      loading: false,
+      path: targetPath,
+      name: displayName,
+      error: err instanceof Error ? err.message : String(err),
+    };
+    renderFileInfoModal();
   }
 }
 
@@ -6416,6 +6820,47 @@ function bindEvents(): void {
           if (hk && p) void removeHostPinnedProject(hk, p);
           return;
         }
+        case "ctx-file-info": {
+          const st = ctxMenuState;
+          closeContextMenu();
+          if (st) void openFileInfoModal(st.path, st.name);
+          return;
+        }
+        case "ctx-copy-path": {
+          const st = ctxMenuState;
+          closeContextMenu();
+          if (st) void copyText(st.path, "路径已复制");
+          return;
+        }
+        case "ctx-reload-file": {
+          const st = ctxMenuState;
+          closeContextMenu();
+          if (st) {
+            const tab = openTabs.find((t) => t.kind === "file" && t.path === st.path);
+            if (tab) void refreshSingleOpenFileTab(tab, false);
+          }
+          return;
+        }
+        case "ctx-open-terminal": {
+          const st = ctxMenuState;
+          closeContextMenu();
+          if (st) {
+            const dir = st.isDir
+              ? st.path
+              : st.path.slice(0, Math.max(1, st.path.lastIndexOf("/"))) || rootPath;
+            void openTerminalAt(dir);
+          }
+          return;
+        }
+        case "ctx-attach-chat": {
+          const st = ctxMenuState;
+          closeContextMenu();
+          if (st && !st.isDir) void attachFileToChat(st.path, st.name);
+          return;
+        }
+        case "close-file-info":
+          closeFileInfoModal();
+          return;
         case "wb-activate-tab": {
           const tid = actionEl.dataset.tabId;
           if (tid) activateWorkbenchTab(tid);
@@ -7539,6 +7984,52 @@ function bindEvents(): void {
     }
   });
 
+  rootEl.addEventListener("contextmenu", (ev) => {
+    const target = ev.target as HTMLElement | null;
+    if (!target) return;
+    const row = target.closest<HTMLElement>("[data-row-path]");
+    if (row && row.dataset.rowPath) {
+      ev.preventDefault();
+      const rowPath = row.dataset.rowPath;
+      const isDir = row.dataset.rowIsdir === "1";
+      const name = rowPath.split("/").filter(Boolean).pop() || rowPath;
+      openContextMenu({ x: ev.clientX, y: ev.clientY, path: rowPath, name, isDir });
+      return;
+    }
+    const wbTab = target.closest<HTMLElement>(".wb-tab[data-tab-id]");
+    if (wbTab && wbTab.dataset.tabId) {
+      const tab = getTab(wbTab.dataset.tabId);
+      if (tab && tab.kind === "file" && tab.path) {
+        ev.preventDefault();
+        openContextMenu({
+          x: ev.clientX,
+          y: ev.clientY,
+          path: tab.path,
+          name: tab.title,
+          isDir: false,
+          tabId: tab.id,
+        });
+      }
+    }
+  });
+
+  document.addEventListener("mousedown", (ev) => {
+    const target = ev.target as HTMLElement | null;
+    if (ctxMenuState && (!target || !target.closest("#ft-ctx-menu"))) {
+      closeContextMenu();
+    }
+    if (fileInfoModalState && target && target.id === "ft-info-modal") {
+      closeFileInfoModal();
+    }
+  });
+
+  document.addEventListener("keydown", (ev) => {
+    if (ev.key === "Escape") {
+      if (ctxMenuState) closeContextMenu();
+      if (fileInfoModalState) closeFileInfoModal();
+    }
+  });
+
   bindDragHandles();
 }
 
@@ -7631,15 +8122,27 @@ async function bootstrap(): Promise<void> {
     updateWindowTitle();
     renderInstanceBar();
     startStandaloneHeartbeat();
+    startFileAutoRefreshWatcher();
+    window.addEventListener("focus", () => {
+      void pollOpenFilesForChanges();
+    });
+    document.addEventListener("visibilitychange", () => {
+      if (document.visibilityState === "visible") void pollOpenFilesForChanges();
+    });
     return;
   }
 
   window.addEventListener("focus", () => {
     void checkDockBackHandoff();
+    void pollOpenFilesForChanges();
   });
   document.addEventListener("visibilitychange", () => {
-    if (document.visibilityState === "visible") void checkDockBackHandoff();
+    if (document.visibilityState === "visible") {
+      void checkDockBackHandoff();
+      void pollOpenFilesForChanges();
+    }
   });
+  startFileAutoRefreshWatcher();
 
   await app.connect();
 

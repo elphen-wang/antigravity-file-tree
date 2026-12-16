@@ -13,20 +13,24 @@ import {
 import { z } from "zod";
 import {
   expandLocalPath,
+  getLocalFileInfo,
   getQuickRoots,
   listLocalDir,
   readLocalFile,
   searchLocalTree,
   stageLocalUpload,
+  statLocalFiles,
   writeLocalTextFile,
 } from "./local.js";
 import {
   disconnectRemoteConnection,
   discoverSshConfigHosts,
+  getRemoteFileInfo,
   listRemoteDir,
   readRemoteFile,
   searchRemoteTree,
   stageRemoteUpload,
+  statRemoteFiles,
   testRemoteConnection,
   writeRemoteTextFile,
 } from "./ssh.js";
@@ -397,6 +401,84 @@ registerAppTool(
         result = await readRemoteFile(remote, filePath, maxBytes);
       }
       return appJsonResult(result);
+    } catch (err) {
+      return {
+        isError: true,
+        content: [
+          {
+            type: "text",
+            text: err instanceof Error ? err.message : String(err),
+          },
+        ],
+      };
+    }
+  }
+);
+
+const statFilesSchema = z.object({
+  mode: z.enum(["local", "remote"]),
+  paths: z.array(z.string().min(1)).max(40),
+  remote: remoteTargetSchema.optional(),
+});
+
+registerAppTool(
+  server,
+  "ft_stat_files",
+  {
+    title: "Stat open files for auto-refresh",
+    description: "Check mtime and size of open local or remote files to detect external updates.",
+    inputSchema: statFilesSchema,
+    _meta: APP_ONLY_META,
+  },
+  async ({ mode, paths, remote }: z.infer<typeof statFilesSchema>) => {
+    try {
+      const result =
+        mode === "local"
+          ? await statLocalFiles(paths)
+          : (() => {
+              if (!remote?.host) throw new Error("Remote SSH host is required");
+              return statRemoteFiles(remote, paths);
+            })();
+      return appJsonResult(await result);
+    } catch (err) {
+      return {
+        isError: true,
+        content: [
+          {
+            type: "text",
+            text: err instanceof Error ? err.message : String(err),
+          },
+        ],
+      };
+    }
+  }
+);
+
+const fileInfoSchema = z.object({
+  mode: z.enum(["local", "remote"]),
+  path: z.string().min(1),
+  remote: remoteTargetSchema.optional(),
+});
+
+registerAppTool(
+  server,
+  "ft_file_info",
+  {
+    title: "Get file metadata",
+    description: "Inspect basic file or directory metadata (size, timestamps, permissions, owner, line/item count).",
+    inputSchema: fileInfoSchema,
+    _meta: APP_ONLY_META,
+  },
+  async ({ mode, path: targetPath, remote }: z.infer<typeof fileInfoSchema>) => {
+    try {
+      const result =
+        mode === "local"
+          ? await getLocalFileInfo(targetPath)
+          : (() => {
+              if (!remote?.host) throw new Error("Remote SSH host is required");
+              return getRemoteFileInfo(remote, targetPath);
+            })();
+      return appJsonResult(await result);
     } catch (err) {
       return {
         isError: true,

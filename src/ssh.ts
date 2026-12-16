@@ -5,13 +5,16 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { detectLanguage, sanitizeUploadName } from "./local.js";
 import type {
+  FileInfoResult,
   FilePreviewResult,
+  FileStatEntry,
   ListDirResult,
   RemoteProfile,
   RemoteTarget,
   SearchHit,
   SearchTreeResult,
   StagedUploadResult,
+  StatFilesResult,
   TreeEntry,
 } from "./types.js";
 
@@ -939,4 +942,123 @@ export async function testRemoteConnection(
       error: err instanceof Error ? err.message : String(err),
     };
   }
+}
+
+const REMOTE_STAT_SCRIPT = [
+  'if command -v python3 >/dev/null 2>&1; then',
+  '  python3 - "$@" <<\'PYEOF\'',
+  'import json, os, sys',
+  'out = {}',
+  'for raw in sys.argv[1:]:',
+  '    p = os.path.expanduser(raw)',
+  '    try:',
+  '        st = os.stat(p)',
+  '        is_dir = os.path.isdir(p)',
+  '        out[raw] = {"exists": (not is_dir), "size": st.st_size, "mtimeMs": int(st.st_mtime * 1000)}',
+  '    except OSError:',
+  '        out[raw] = {"exists": False, "size": 0, "mtimeMs": 0}',
+  'print(json.dumps(out))',
+  'PYEOF',
+  '  exit $?',
+  'fi',
+  'echo "{}"',
+].join("\n");
+
+export async function statRemoteFiles(
+  target: RemoteTarget,
+  paths: string[]
+): Promise<StatFilesResult> {
+  const unique = Array.from(new Set(paths.filter(Boolean))).slice(0, 40);
+  if (unique.length === 0) return { mode: "remote", stats: {} };
+  const { stdout } = await runSshScript(target, REMOTE_STAT_SCRIPT, unique, 8000);
+  const trimmed = stdout.trim();
+  const stats: Record<string, FileStatEntry> = trimmed.startsWith("{")
+    ? (JSON.parse(trimmed) as Record<string, FileStatEntry>)
+    : {};
+  return { mode: "remote", stats };
+}
+
+const REMOTE_FILE_INFO_SCRIPT = [
+  'TARGET="$1"',
+  'if [ "${TARGET#~/}" != "$TARGET" ]; then TARGET="$HOME/${TARGET#~/}"; fi',
+  'python3 - "$TARGET" <<\'PYEOF\'',
+  'import json, os, stat, sys',
+  'try:',
+  '    import pwd, grp',
+  'except Exception:',
+  '    pwd = grp = None',
+  'target = os.path.abspath(os.path.expanduser(sys.argv[1]))',
+  'lst = os.lstat(target)',
+  'is_link = stat.S_ISLNK(lst.st_mode)',
+  'link_target = None',
+  'st = lst',
+  'if is_link:',
+  '    try: link_target = os.readlink(target)',
+  '    except OSError: pass',
+  '    try: st = os.stat(target)',
+  '    except OSError: st = lst',
+  'is_dir = stat.S_ISDIR(st.st_mode)',
+  'ftype = "symlink" if is_link else ("dir" if is_dir else "file")',
+  'name = os.path.basename(target) or target',
+  'parent = os.path.dirname(target)',
+  'ext = "" if is_dir else os.path.splitext(name)[1].lower()',
+  'perms = stat.filemode(lst.st_mode)',
+  'octal = format(stat.S_IMODE(lst.st_mode), "04o")',
+  'owner = str(st.st_uid)',
+  'group = str(st.st_gid)',
+  'if pwd:',
+  '    try: owner = pwd.getpwuid(st.st_uid).pw_name',
+  '    except Exception: pass',
+  'if grp:',
+  '    try: group = grp.getgrgid(st.st_gid).gr_name',
+  '    except Exception: pass',
+  'child_count = None',
+  'line_count = None',
+  'if is_dir:',
+  '    try: child_count = len(os.listdir(target))',
+  '    except OSError: pass',
+  'elif st.st_size <= 2 * 1024 * 1024:',
+  '    try:',
+  '        with open(target, "rb") as f:',
+  '            raw = f.read()',
+  '        if b"\\x00" not in raw[:8192]:',
+  '            txt = raw.decode("utf-8", errors="replace")',
+  '            line_count = 0 if txt == "" else len(txt.splitlines())',
+  '    except OSError:',
+  '        pass',
+  'birthtime = getattr(st, "st_birthtime", None)',
+  'res = {',
+  '    "path": target,',
+  '    "name": name,',
+  '    "parentDir": parent,',
+  '    "type": ftype,',
+  '    "size": st.st_size,',
+  '    "mtimeMs": int(st.st_mtime * 1000),',
+  '    "atimeMs": int(st.st_atime * 1000),',
+  '    "ctimeMs": int(st.st_ctime * 1000),',
+  '    "permissions": perms,',
+  '    "modeOctal": octal,',
+  '    "owner": owner,',
+  '    "group": group,',
+  '}',
+  'if link_target is not None: res["symlinkTarget"] = link_target',
+  'if birthtime: res["birthtimeMs"] = int(birthtime * 1000)',
+  'if ext: res["extension"] = ext',
+  'if line_count is not None: res["lineCount"] = line_count',
+  'if child_count is not None: res["childCount"] = child_count',
+  'print(json.dumps(res))',
+  'PYEOF',
+].join("\n");
+
+export async function getRemoteFileInfo(
+  target: RemoteTarget,
+  remotePath: string
+): Promise<FileInfoResult> {
+  const { stdout } = await runSshScript(target, REMOTE_FILE_INFO_SCRIPT, [remotePath], 10000);
+  const parsed = JSON.parse(stdout.trim()) as Omit<FileInfoResult, "mode" | "host">;
+  return {
+    mode: "remote",
+    host: target.host,
+    ...parsed,
+  };
 }

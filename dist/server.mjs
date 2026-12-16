@@ -37044,6 +37044,99 @@ async function searchLocalTree(rootInput, query, showHidden) {
     truncated
   };
 }
+async function statLocalFiles(paths) {
+  const stats = {};
+  const unique = Array.from(new Set(paths.filter(Boolean))).slice(0, 40);
+  await Promise.all(
+    unique.map(async (p) => {
+      try {
+        const resolved = expandLocalPath(p);
+        const st = await fs.stat(resolved);
+        stats[p] = {
+          exists: !st.isDirectory(),
+          size: st.size,
+          mtimeMs: Math.round(st.mtimeMs)
+        };
+      } catch {
+        stats[p] = { exists: false, size: 0, mtimeMs: 0 };
+      }
+    })
+  );
+  return { mode: "local", stats };
+}
+function formatUnixPermissions(modeBits, isDir, isSymlink) {
+  const lead = isSymlink ? "l" : isDir ? "d" : "-";
+  const chars = "rwxrwxrwx";
+  let perms = lead;
+  for (let i = 0; i < 9; i++) {
+    perms += modeBits & 1 << 8 - i ? chars[i] : "-";
+  }
+  const modeOctal = (modeBits & 4095).toString(8).padStart(4, "0");
+  return { permissions: perms, modeOctal };
+}
+async function getLocalFileInfo(inputPath) {
+  const resolved = expandLocalPath(inputPath);
+  const lst = await fs.lstat(resolved);
+  const isSymlink = lst.isSymbolicLink();
+  let symlinkTarget;
+  let st = lst;
+  if (isSymlink) {
+    try {
+      symlinkTarget = await fs.readlink(resolved);
+    } catch {
+    }
+    try {
+      st = await fs.stat(resolved);
+    } catch {
+      st = lst;
+    }
+  }
+  const isDir = st.isDirectory();
+  const type = isSymlink ? "symlink" : isDir ? "dir" : "file";
+  const name = path.basename(resolved) || resolved;
+  const parentDir = path.dirname(resolved);
+  const ext = !isDir ? path.extname(name).toLowerCase() : "";
+  const { permissions, modeOctal } = formatUnixPermissions(lst.mode, isDir, isSymlink);
+  let childCount;
+  let lineCount;
+  if (isDir) {
+    try {
+      const items = await fs.readdir(resolved);
+      childCount = items.length;
+    } catch {
+    }
+  } else if (st.size <= 2 * 1024 * 1024) {
+    try {
+      const buf = await fs.readFile(resolved);
+      const sample = buf.subarray(0, Math.min(8192, buf.length));
+      if (!sample.includes(0)) {
+        const txt = buf.toString("utf8");
+        lineCount = txt.length === 0 ? 0 : txt.replace(/\r?\n$/, "").split(/\r?\n/).length;
+      }
+    } catch {
+    }
+  }
+  return {
+    mode: "local",
+    path: resolved,
+    name,
+    parentDir,
+    type,
+    symlinkTarget,
+    size: st.size,
+    mtimeMs: Math.round(st.mtimeMs),
+    atimeMs: Math.round(st.atimeMs),
+    ctimeMs: Math.round(st.ctimeMs),
+    birthtimeMs: st.birthtimeMs ? Math.round(st.birthtimeMs) : void 0,
+    permissions,
+    modeOctal,
+    owner: typeof st.uid === "number" ? `uid:${st.uid}` : void 0,
+    group: typeof st.gid === "number" ? `gid:${st.gid}` : void 0,
+    extension: ext || void 0,
+    lineCount,
+    childCount
+  };
+}
 
 // src/ssh.ts
 import { execFile } from "node:child_process";
@@ -37848,6 +37941,113 @@ async function testRemoteConnection(target) {
       error: err instanceof Error ? err.message : String(err)
     };
   }
+}
+var REMOTE_STAT_SCRIPT = [
+  "if command -v python3 >/dev/null 2>&1; then",
+  `  python3 - "$@" <<'PYEOF'`,
+  "import json, os, sys",
+  "out = {}",
+  "for raw in sys.argv[1:]:",
+  "    p = os.path.expanduser(raw)",
+  "    try:",
+  "        st = os.stat(p)",
+  "        is_dir = os.path.isdir(p)",
+  '        out[raw] = {"exists": (not is_dir), "size": st.st_size, "mtimeMs": int(st.st_mtime * 1000)}',
+  "    except OSError:",
+  '        out[raw] = {"exists": False, "size": 0, "mtimeMs": 0}',
+  "print(json.dumps(out))",
+  "PYEOF",
+  "  exit $?",
+  "fi",
+  'echo "{}"'
+].join("\n");
+async function statRemoteFiles(target, paths) {
+  const unique = Array.from(new Set(paths.filter(Boolean))).slice(0, 40);
+  if (unique.length === 0) return { mode: "remote", stats: {} };
+  const { stdout } = await runSshScript(target, REMOTE_STAT_SCRIPT, unique, 8e3);
+  const trimmed = stdout.trim();
+  const stats = trimmed.startsWith("{") ? JSON.parse(trimmed) : {};
+  return { mode: "remote", stats };
+}
+var REMOTE_FILE_INFO_SCRIPT = [
+  'TARGET="$1"',
+  'if [ "${TARGET#~/}" != "$TARGET" ]; then TARGET="$HOME/${TARGET#~/}"; fi',
+  `python3 - "$TARGET" <<'PYEOF'`,
+  "import json, os, stat, sys",
+  "try:",
+  "    import pwd, grp",
+  "except Exception:",
+  "    pwd = grp = None",
+  "target = os.path.abspath(os.path.expanduser(sys.argv[1]))",
+  "lst = os.lstat(target)",
+  "is_link = stat.S_ISLNK(lst.st_mode)",
+  "link_target = None",
+  "st = lst",
+  "if is_link:",
+  "    try: link_target = os.readlink(target)",
+  "    except OSError: pass",
+  "    try: st = os.stat(target)",
+  "    except OSError: st = lst",
+  "is_dir = stat.S_ISDIR(st.st_mode)",
+  'ftype = "symlink" if is_link else ("dir" if is_dir else "file")',
+  "name = os.path.basename(target) or target",
+  "parent = os.path.dirname(target)",
+  'ext = "" if is_dir else os.path.splitext(name)[1].lower()',
+  "perms = stat.filemode(lst.st_mode)",
+  'octal = format(stat.S_IMODE(lst.st_mode), "04o")',
+  "owner = str(st.st_uid)",
+  "group = str(st.st_gid)",
+  "if pwd:",
+  "    try: owner = pwd.getpwuid(st.st_uid).pw_name",
+  "    except Exception: pass",
+  "if grp:",
+  "    try: group = grp.getgrgid(st.st_gid).gr_name",
+  "    except Exception: pass",
+  "child_count = None",
+  "line_count = None",
+  "if is_dir:",
+  "    try: child_count = len(os.listdir(target))",
+  "    except OSError: pass",
+  "elif st.st_size <= 2 * 1024 * 1024:",
+  "    try:",
+  '        with open(target, "rb") as f:',
+  "            raw = f.read()",
+  '        if b"\\x00" not in raw[:8192]:',
+  '            txt = raw.decode("utf-8", errors="replace")',
+  '            line_count = 0 if txt == "" else len(txt.splitlines())',
+  "    except OSError:",
+  "        pass",
+  'birthtime = getattr(st, "st_birthtime", None)',
+  "res = {",
+  '    "path": target,',
+  '    "name": name,',
+  '    "parentDir": parent,',
+  '    "type": ftype,',
+  '    "size": st.st_size,',
+  '    "mtimeMs": int(st.st_mtime * 1000),',
+  '    "atimeMs": int(st.st_atime * 1000),',
+  '    "ctimeMs": int(st.st_ctime * 1000),',
+  '    "permissions": perms,',
+  '    "modeOctal": octal,',
+  '    "owner": owner,',
+  '    "group": group,',
+  "}",
+  'if link_target is not None: res["symlinkTarget"] = link_target',
+  'if birthtime: res["birthtimeMs"] = int(birthtime * 1000)',
+  'if ext: res["extension"] = ext',
+  'if line_count is not None: res["lineCount"] = line_count',
+  'if child_count is not None: res["childCount"] = child_count',
+  "print(json.dumps(res))",
+  "PYEOF"
+].join("\n");
+async function getRemoteFileInfo(target, remotePath) {
+  const { stdout } = await runSshScript(target, REMOTE_FILE_INFO_SCRIPT, [remotePath], 1e4);
+  const parsed = JSON.parse(stdout.trim());
+  return {
+    mode: "remote",
+    host: target.host,
+    ...parsed
+  };
 }
 
 // src/projects.ts
@@ -41174,6 +41374,74 @@ registerAppTool(
         result = await readRemoteFile(remote, filePath, maxBytes);
       }
       return appJsonResult(result);
+    } catch (err) {
+      return {
+        isError: true,
+        content: [
+          {
+            type: "text",
+            text: err instanceof Error ? err.message : String(err)
+          }
+        ]
+      };
+    }
+  }
+);
+var statFilesSchema = external_exports.object({
+  mode: external_exports.enum(["local", "remote"]),
+  paths: external_exports.array(external_exports.string().min(1)).max(40),
+  remote: remoteTargetSchema.optional()
+});
+registerAppTool(
+  server,
+  "ft_stat_files",
+  {
+    title: "Stat open files for auto-refresh",
+    description: "Check mtime and size of open local or remote files to detect external updates.",
+    inputSchema: statFilesSchema,
+    _meta: APP_ONLY_META
+  },
+  async ({ mode, paths, remote }) => {
+    try {
+      const result = mode === "local" ? await statLocalFiles(paths) : (() => {
+        if (!remote?.host) throw new Error("Remote SSH host is required");
+        return statRemoteFiles(remote, paths);
+      })();
+      return appJsonResult(await result);
+    } catch (err) {
+      return {
+        isError: true,
+        content: [
+          {
+            type: "text",
+            text: err instanceof Error ? err.message : String(err)
+          }
+        ]
+      };
+    }
+  }
+);
+var fileInfoSchema = external_exports.object({
+  mode: external_exports.enum(["local", "remote"]),
+  path: external_exports.string().min(1),
+  remote: remoteTargetSchema.optional()
+});
+registerAppTool(
+  server,
+  "ft_file_info",
+  {
+    title: "Get file metadata",
+    description: "Inspect basic file or directory metadata (size, timestamps, permissions, owner, line/item count).",
+    inputSchema: fileInfoSchema,
+    _meta: APP_ONLY_META
+  },
+  async ({ mode, path: targetPath, remote }) => {
+    try {
+      const result = mode === "local" ? await getLocalFileInfo(targetPath) : (() => {
+        if (!remote?.host) throw new Error("Remote SSH host is required");
+        return getRemoteFileInfo(remote, targetPath);
+      })();
+      return appJsonResult(await result);
     } catch (err) {
       return {
         isError: true,
