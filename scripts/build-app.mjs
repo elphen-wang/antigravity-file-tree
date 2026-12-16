@@ -2,6 +2,7 @@ import * as esbuild from "esbuild";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
+import { gzipSync } from "node:zlib";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const rootDir = path.resolve(__dirname, "..");
@@ -52,6 +53,32 @@ ${jsCode}
   await fs.writeFile(outPath, html, "utf8");
   const stat = await fs.stat(outPath);
   console.log(`[build-app] Wrote ${outPath} (${(stat.size / 1024).toFixed(1)} KiB)`);
+
+  // Pack PDF.js CMaps (CJK Chinese/Japanese/Korean) and standard fonts for zero-build CSP-safe PDF rendering
+  const cmapsDir = path.join(rootDir, "node_modules/pdfjs-dist/cmaps");
+  const stdFontsDir = path.join(rootDir, "node_modules/pdfjs-dist/standard_fonts");
+  const cmaps = {};
+  const standardFonts = {};
+
+  for (const name of await fs.readdir(cmapsDir)) {
+    if (name.startsWith(".")) continue;
+    const buf = await fs.readFile(path.join(cmapsDir, name));
+    cmaps[name] = buf.toString("base64");
+  }
+  for (const name of await fs.readdir(stdFontsDir)) {
+    if (name.startsWith(".") || name.endsWith(".md") || name.includes("LICENSE")) continue;
+    const buf = await fs.readFile(path.join(stdFontsDir, name));
+    standardFonts[name] = buf.toString("base64");
+  }
+
+  const pdfAssetsGz = gzipSync(JSON.stringify({ cmaps, standardFonts }), { level: 9 });
+  const pdfAssetsPath = path.join(rootDir, "dist/pdf-assets.json.gz");
+  await fs.writeFile(pdfAssetsPath, pdfAssetsGz);
+  console.log(
+    `[build-app] Wrote ${pdfAssetsPath} (${(pdfAssetsGz.length / 1024).toFixed(1)} KiB; ${
+      Object.keys(cmaps).length
+    } cmaps, ${Object.keys(standardFonts).length} standard fonts)`
+  );
 }
 
 buildApp().catch((err) => {

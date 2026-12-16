@@ -3,6 +3,7 @@ import * as path from "node:path";
 import * as os from "node:os";
 import { execFile } from "node:child_process";
 import { fileURLToPath } from "node:url";
+import { gunzipSync } from "node:zlib";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import {
@@ -99,6 +100,44 @@ async function readAppHtml(): Promise<string> {
   const htmlPath =
     process.env.FILE_TREE_APP_HTML || path.resolve(__dirname, "app.html");
   return fs.readFile(htmlPath, "utf8");
+}
+
+let cachedPdfAssets: {
+  cmaps: Record<string, string>;
+  standardFonts: Record<string, string>;
+} | null = null;
+
+async function getPdfAssetBase64(
+  kind: "cMapUrl" | "standardFontDataUrl",
+  filename: string
+): Promise<string> {
+  if (!filename || filename.includes("/") || filename.includes("\\") || filename.includes("..")) {
+    throw new Error("Invalid PDF asset filename");
+  }
+
+  // Prefer packed dist/pdf-assets.json.gz (works in zero-build installs without node_modules)
+  if (!cachedPdfAssets) {
+    try {
+      const gz = await fs.readFile(path.resolve(__dirname, "pdf-assets.json.gz"));
+      cachedPdfAssets = JSON.parse(gunzipSync(gz).toString("utf8")) as {
+        cmaps: Record<string, string>;
+        standardFonts: Record<string, string>;
+      };
+    } catch {
+      cachedPdfAssets = { cmaps: {}, standardFonts: {} };
+    }
+  }
+
+  const bucket = kind === "cMapUrl" ? cachedPdfAssets.cmaps : cachedPdfAssets.standardFonts;
+  if (bucket[filename]) return bucket[filename];
+
+  // Fallback to node_modules/pdfjs-dist during local dev
+  const sub = kind === "cMapUrl" ? "cmaps" : "standard_fonts";
+  const diskPath = path.join(PLUGIN_ROOT, "node_modules", "pdfjs-dist", sub, filename);
+  const raw = await fs.readFile(diskPath);
+  const b64 = raw.toString("base64");
+  bucket[filename] = b64;
+  return b64;
 }
 
 const remoteTargetSchema = z.object({
@@ -461,6 +500,38 @@ const fileInfoSchema = z.object({
   path: z.string().min(1),
   remote: remoteTargetSchema.optional(),
 });
+
+const pdfAssetSchema = z.object({
+  kind: z.enum(["cMapUrl", "standardFontDataUrl"]),
+  filename: z.string().min(1).max(160),
+});
+
+registerAppTool(
+  server,
+  "ft_pdf_asset",
+  {
+    title: "Load PDF.js CMap or standard font",
+    description: "Return bundled PDF.js CMap (CJK) or standard font bytes as base64 for CSP-safe PDF rendering.",
+    inputSchema: pdfAssetSchema,
+    _meta: APP_ONLY_META,
+  },
+  async ({ kind, filename }: z.infer<typeof pdfAssetSchema>) => {
+    try {
+      const dataBase64 = await getPdfAssetBase64(kind, filename);
+      return appJsonResult({ dataBase64 });
+    } catch (err) {
+      return {
+        isError: true,
+        content: [
+          {
+            type: "text",
+            text: err instanceof Error ? err.message : String(err),
+          },
+        ],
+      };
+    }
+  }
+);
 
 registerAppTool(
   server,

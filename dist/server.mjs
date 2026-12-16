@@ -7261,6 +7261,7 @@ import * as path10 from "node:path";
 import * as os10 from "node:os";
 import { execFile as execFile6 } from "node:child_process";
 import { fileURLToPath } from "node:url";
+import { gunzipSync } from "node:zlib";
 
 // node_modules/zod/v3/helpers/util.js
 var util;
@@ -41719,6 +41720,28 @@ async function readAppHtml() {
   const htmlPath = process.env.FILE_TREE_APP_HTML || path10.resolve(__dirname, "app.html");
   return fs7.readFile(htmlPath, "utf8");
 }
+var cachedPdfAssets = null;
+async function getPdfAssetBase64(kind, filename) {
+  if (!filename || filename.includes("/") || filename.includes("\\") || filename.includes("..")) {
+    throw new Error("Invalid PDF asset filename");
+  }
+  if (!cachedPdfAssets) {
+    try {
+      const gz = await fs7.readFile(path10.resolve(__dirname, "pdf-assets.json.gz"));
+      cachedPdfAssets = JSON.parse(gunzipSync(gz).toString("utf8"));
+    } catch {
+      cachedPdfAssets = { cmaps: {}, standardFonts: {} };
+    }
+  }
+  const bucket = kind === "cMapUrl" ? cachedPdfAssets.cmaps : cachedPdfAssets.standardFonts;
+  if (bucket[filename]) return bucket[filename];
+  const sub = kind === "cMapUrl" ? "cmaps" : "standard_fonts";
+  const diskPath = path10.join(PLUGIN_ROOT, "node_modules", "pdfjs-dist", sub, filename);
+  const raw = await fs7.readFile(diskPath);
+  const b64 = raw.toString("base64");
+  bucket[filename] = b64;
+  return b64;
+}
 var remoteTargetSchema = external_exports.object({
   host: external_exports.string().min(1),
   user: external_exports.string().optional(),
@@ -42013,6 +42036,36 @@ var fileInfoSchema = external_exports.object({
   path: external_exports.string().min(1),
   remote: remoteTargetSchema.optional()
 });
+var pdfAssetSchema = external_exports.object({
+  kind: external_exports.enum(["cMapUrl", "standardFontDataUrl"]),
+  filename: external_exports.string().min(1).max(160)
+});
+registerAppTool(
+  server,
+  "ft_pdf_asset",
+  {
+    title: "Load PDF.js CMap or standard font",
+    description: "Return bundled PDF.js CMap (CJK) or standard font bytes as base64 for CSP-safe PDF rendering.",
+    inputSchema: pdfAssetSchema,
+    _meta: APP_ONLY_META
+  },
+  async ({ kind, filename }) => {
+    try {
+      const dataBase64 = await getPdfAssetBase64(kind, filename);
+      return appJsonResult({ dataBase64 });
+    } catch (err) {
+      return {
+        isError: true,
+        content: [
+          {
+            type: "text",
+            text: err instanceof Error ? err.message : String(err)
+          }
+        ]
+      };
+    }
+  }
+);
 registerAppTool(
   server,
   "ft_file_info",

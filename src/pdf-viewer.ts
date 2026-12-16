@@ -11,6 +11,13 @@ export interface PdfRenderHandle {
   destroy: () => void;
 }
 
+export type PdfAssetFetcher = (
+  kind: "cMapUrl" | "standardFontDataUrl",
+  filename: string
+) => Promise<Uint8Array>;
+
+const pdfAssetCache = new Map<string, Promise<Uint8Array>>();
+
 function base64ToUint8Array(b64: string): Uint8Array {
   const bin = atob(b64);
   const len = bin.length;
@@ -24,13 +31,44 @@ function base64ToUint8Array(b64: string): Uint8Array {
 export async function mountPdfViewer(
   container: HTMLElement,
   pdfBase64: string,
-  initialScale = 1.15
+  initialScale = 1.15,
+  fetchAsset?: PdfAssetFetcher
 ): Promise<PdfRenderHandle> {
   const data = base64ToUint8Array(pdfBase64);
+
+  class FileTreeBinaryDataFactory {
+    async fetch({ kind, filename }: { kind: string; filename: string }): Promise<Uint8Array> {
+      if (!fetchAsset) {
+        throw new Error(`No PDF asset fetcher configured for ${kind}/${filename}`);
+      }
+      if (kind !== "cMapUrl" && kind !== "standardFontDataUrl") {
+        throw new Error(`Unsupported PDF asset kind: ${kind}`);
+      }
+      const cacheKey = `${kind}:${filename}`;
+      let pending = pdfAssetCache.get(cacheKey);
+      if (!pending) {
+        pending = fetchAsset(kind, filename).catch((err) => {
+          pdfAssetCache.delete(cacheKey);
+          throw err;
+        });
+        pdfAssetCache.set(cacheKey, pending);
+      }
+      const bytes = await pending;
+      // Return a fresh copy so PDF.js worker transfer cannot detach the cached buffer
+      return bytes.slice();
+    }
+  }
+
   const loadingTask = pdfjsLib.getDocument({
     data,
+    cMapUrl: fetchAsset ? "ft-cmaps/" : undefined,
+    cMapPacked: true,
+    standardFontDataUrl: fetchAsset ? "ft-fonts/" : undefined,
+    useWorkerFetch: false,
+    useWasm: false,
     useSystemFonts: true,
     disableFontFace: false,
+    ...(fetchAsset ? { BinaryDataFactory: FileTreeBinaryDataFactory } : {}),
   });
 
   const pdfDoc = await loadingTask.promise;

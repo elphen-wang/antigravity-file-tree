@@ -6111,7 +6111,7 @@ function renderPreview(): void {
       pendingPdfScrollRestore = null;
       lastRenderedPdfPath = targetPath;
 
-      void mountPdfViewer(pagesEl, b64, pdfScale)
+      void mountPdfViewer(pagesEl, b64, pdfScale, fetchPdfAsset)
         .then((handle) => {
           const curPrimary = getTab(primaryTabId);
           const curSecondary = getTab(secondaryTabId);
@@ -6152,6 +6152,16 @@ function renderPreview(): void {
 }
 
 // --- Auto-Refresh Open Files (PDF, Code, Markdown, Images, Notebooks) ---
+async function fetchPdfAsset(
+  kind: "cMapUrl" | "standardFontDataUrl",
+  filename: string
+): Promise<Uint8Array> {
+  const res = await callTool<{ dataBase64: string }>("ft_pdf_asset", { kind, filename });
+  const bin = atob(res.dataBase64 || "");
+  const out = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+  return out;
+}
 async function refreshSingleOpenFileTab(tab: WorkbenchTab, silent = false): Promise<void> {
   if (tab.kind !== "file" || !tab.path) return;
   if (!openTabs.includes(tab)) return;
