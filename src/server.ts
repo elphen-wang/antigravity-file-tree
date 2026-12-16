@@ -76,10 +76,12 @@ import {
   writeTerminalSession,
 } from "./terminal.js";
 import { loadState, saveState } from "./state.js";
+import { applyGithubUpdate, checkForGithubUpdate } from "./updater.js";
 import type { AppInitPayload, ListDirResult, RemoteTarget } from "./types.js";
 
 const APP_URI = "ui://file-tree/app.html";
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const PLUGIN_ROOT = path.resolve(__dirname, "..");
 
 function parseDataDir(): string {
   for (const arg of process.argv.slice(2)) {
@@ -619,6 +621,8 @@ const saveStateSchema = z.object({
   lang: z.enum(["zh", "en", "ja", "ko"]).optional(),
   previewDock: z.enum(["right", "bottom", "top", "left"]).optional(),
   termDock: z.enum(["bottom", "top", "right"]).optional(),
+  ignoredUpdateId: z.string().optional(),
+  lastUpdateCheckMs: z.number().optional(),
 });
 
 registerAppTool(
@@ -633,6 +637,48 @@ registerAppTool(
   async (patch: z.infer<typeof saveStateSchema>) => {
     const saved = await saveState(DATA_DIR, patch);
     return appJsonResult({ state: saved });
+  }
+);
+
+const checkUpdateSchema = z.object({
+  force: z.boolean().optional(),
+  overrideCommit: z.string().optional(),
+});
+
+registerAppTool(
+  server,
+  "ft_check_update",
+  {
+    title: "Check GitHub for updates",
+    description: "Check whether a newer release or commit is available on GitHub.",
+    inputSchema: checkUpdateSchema,
+    _meta: APP_ONLY_META,
+  },
+  async ({ overrideCommit }: z.infer<typeof checkUpdateSchema>) => {
+    const res = await checkForGithubUpdate(PLUGIN_ROOT, overrideCommit);
+    if (res.ok) {
+      await saveState(DATA_DIR, { lastUpdateCheckMs: Date.now() }).catch(() => {});
+    }
+    return appJsonResult(res);
+  }
+);
+
+const applyUpdateSchema = z.object({
+  targetRef: z.string().optional(),
+});
+
+registerAppTool(
+  server,
+  "ft_apply_update",
+  {
+    title: "Download and apply update",
+    description: "Download the latest version from GitHub and update the plugin files.",
+    inputSchema: applyUpdateSchema,
+    _meta: APP_ONLY_META,
+  },
+  async ({ targetRef }: z.infer<typeof applyUpdateSchema>) => {
+    const res = await applyGithubUpdate(PLUGIN_ROOT, targetRef);
+    return appJsonResult(res);
   }
 );
 

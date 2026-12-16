@@ -3122,14 +3122,14 @@ var require_utils = __commonJS({
         BYTE_HEX[i] = "%" + HEX_DIGITS[i >> 4] + HEX_DIGITS[i & 15];
       }
     }
-    function percentEncodeNonAscii(cp) {
-      if (cp < 2048) {
-        return BYTE_HEX[192 | cp >> 6] + BYTE_HEX[128 | cp & 63];
+    function percentEncodeNonAscii(cp2) {
+      if (cp2 < 2048) {
+        return BYTE_HEX[192 | cp2 >> 6] + BYTE_HEX[128 | cp2 & 63];
       }
-      if (cp < 65536) {
-        return BYTE_HEX[224 | cp >> 12] + BYTE_HEX[128 | cp >> 6 & 63] + BYTE_HEX[128 | cp & 63];
+      if (cp2 < 65536) {
+        return BYTE_HEX[224 | cp2 >> 12] + BYTE_HEX[128 | cp2 >> 6 & 63] + BYTE_HEX[128 | cp2 & 63];
       }
-      return BYTE_HEX[240 | cp >> 18] + BYTE_HEX[128 | cp >> 12 & 63] + BYTE_HEX[128 | cp >> 6 & 63] + BYTE_HEX[128 | cp & 63];
+      return BYTE_HEX[240 | cp2 >> 18] + BYTE_HEX[128 | cp2 >> 12 & 63] + BYTE_HEX[128 | cp2 >> 6 & 63] + BYTE_HEX[128 | cp2 & 63];
     }
     function stringArrayToHexStripped(input2) {
       let acc = "";
@@ -3262,8 +3262,8 @@ var require_utils = __commonJS({
       }
       return ind;
     }
-    function removeDotSegments(path10) {
-      let input2 = path10;
+    function removeDotSegments(path11) {
+      let input2 = path11;
       const output2 = [];
       let nextSlash = -1;
       let len = 0;
@@ -3337,11 +3337,11 @@ var require_utils = __commonJS({
       }
       return output2.join("");
     }
-    function removeDotSegmentsRelative(path10) {
-      if (path10 === "" || path10[0] === "/") {
-        return removeDotSegments(path10);
+    function removeDotSegmentsRelative(path11) {
+      if (path11 === "" || path11[0] === "/") {
+        return removeDotSegments(path11);
       }
-      const segments = path10.split("/");
+      const segments = path11.split("/");
       const last = segments.length - 1;
       const output2 = [];
       let trailingDirectory = false;
@@ -3524,8 +3524,8 @@ var require_utils = __commonJS({
     function encodeFragment(input2) {
       return encodeComponent(input2, isQueryFragmentCharacter);
     }
-    function isEscapeSafe(cp) {
-      return cp >= 48 && cp <= 57 || cp >= 65 && cp <= 90 || cp >= 97 && cp <= 122 || cp === 42 || cp === 43 || cp === 45 || cp === 46 || cp === 47 || cp === 64 || cp === 95;
+    function isEscapeSafe(cp2) {
+      return cp2 >= 48 && cp2 <= 57 || cp2 >= 65 && cp2 <= 90 || cp2 >= 97 && cp2 <= 122 || cp2 === 42 || cp2 === 43 || cp2 === 45 || cp2 === 46 || cp2 === 47 || cp2 === 64 || cp2 === 95;
     }
     function normalizeQueryFragmentEncoding(input2) {
       let output2 = "";
@@ -3704,8 +3704,8 @@ var require_schemes = __commonJS({
       }
       if (wsComponent.resourceName) {
         const queryIndex = wsComponent.resourceName.indexOf("?");
-        const path10 = queryIndex === -1 ? wsComponent.resourceName : wsComponent.resourceName.slice(0, queryIndex);
-        wsComponent.path = path10 && path10 !== "/" ? path10 : void 0;
+        const path11 = queryIndex === -1 ? wsComponent.resourceName : wsComponent.resourceName.slice(0, queryIndex);
+        wsComponent.path = path11 && path11 !== "/" ? path11 : void 0;
         wsComponent.query = queryIndex === -1 ? void 0 : wsComponent.resourceName.slice(queryIndex + 1);
         wsComponent.resourceName = void 0;
       }
@@ -7242,12 +7242,12 @@ var require_dist = __commonJS({
         throw new Error(`Unknown format "${name}"`);
       return f;
     };
-    function addFormats(ajv, list, fs7, exportName) {
+    function addFormats(ajv, list, fs8, exportName) {
       var _a3;
       var _b;
       (_a3 = (_b = ajv.opts.code).formats) !== null && _a3 !== void 0 ? _a3 : _b.formats = (0, codegen_1._)`require("ajv-formats/dist/formats").${exportName}`;
       for (const f of list)
-        ajv.addFormat(f, fs7[f]);
+        ajv.addFormat(f, fs8[f]);
     }
     module.exports = exports = formatsPlugin;
     Object.defineProperty(exports, "__esModule", { value: true });
@@ -7256,10 +7256,10 @@ var require_dist = __commonJS({
 });
 
 // src/server.ts
-import * as fs6 from "node:fs/promises";
-import * as path9 from "node:path";
-import * as os9 from "node:os";
-import { execFile as execFile5 } from "node:child_process";
+import * as fs7 from "node:fs/promises";
+import * as path10 from "node:path";
+import * as os10 from "node:os";
+import { execFile as execFile6 } from "node:child_process";
 import { fileURLToPath } from "node:url";
 
 // node_modules/zod/v3/helpers/util.js
@@ -7636,8 +7636,8 @@ function getErrorMap() {
 
 // node_modules/zod/v3/helpers/parseUtil.js
 var makeIssue = (params) => {
-  const { data, path: path10, errorMaps, issueData } = params;
-  const fullPath = [...path10, ...issueData.path || []];
+  const { data, path: path11, errorMaps, issueData } = params;
+  const fullPath = [...path11, ...issueData.path || []];
   const fullIssue = {
     ...issueData,
     path: fullPath
@@ -7752,11 +7752,11 @@ var errorUtil;
 
 // node_modules/zod/v3/types.js
 var ParseInputLazyPath = class {
-  constructor(parent, value, path10, key) {
+  constructor(parent, value, path11, key) {
     this._cachedPath = [];
     this.parent = parent;
     this.data = value;
-    this._path = path10;
+    this._path = path11;
     this._key = key;
   }
   get path() {
@@ -11711,10 +11711,10 @@ function mergeDefs(...defs) {
 function cloneDef(schema) {
   return mergeDefs(schema._zod.def);
 }
-function getElementAtPath(obj, path10) {
-  if (!path10)
+function getElementAtPath(obj, path11) {
+  if (!path11)
     return obj;
-  return path10.reduce((acc, key) => acc?.[key], obj);
+  return path11.reduce((acc, key) => acc?.[key], obj);
 }
 function promiseAllObject(promisesObj) {
   const keys = Object.keys(promisesObj);
@@ -12054,11 +12054,11 @@ function explicitlyAborted(x, startIndex = 0) {
   }
   return false;
 }
-function prefixIssues(path10, issues) {
+function prefixIssues(path11, issues) {
   return issues.map((iss) => {
     var _a3;
     (_a3 = iss).path ?? (_a3.path = []);
-    iss.path.unshift(path10);
+    iss.path.unshift(path11);
     return iss;
   });
 }
@@ -12520,16 +12520,16 @@ function flattenError(error62, mapper = (issue2) => issue2.message) {
 }
 function formatError(error62, mapper = (issue2) => issue2.message) {
   const fieldErrors = { _errors: [] };
-  const processError = (error63, path10 = []) => {
+  const processError = (error63, path11 = []) => {
     for (const issue2 of error63.issues) {
       if (issue2.code === "invalid_union" && issue2.errors.length) {
-        issue2.errors.map((issues) => processError({ issues }, [...path10, ...issue2.path]));
+        issue2.errors.map((issues) => processError({ issues }, [...path11, ...issue2.path]));
       } else if (issue2.code === "invalid_key") {
-        processError({ issues: issue2.issues }, [...path10, ...issue2.path]);
+        processError({ issues: issue2.issues }, [...path11, ...issue2.path]);
       } else if (issue2.code === "invalid_element") {
-        processError({ issues: issue2.issues }, [...path10, ...issue2.path]);
+        processError({ issues: issue2.issues }, [...path11, ...issue2.path]);
       } else {
-        const fullpath = [...path10, ...issue2.path];
+        const fullpath = [...path11, ...issue2.path];
         if (fullpath.length === 0) {
           fieldErrors._errors.push(mapper(issue2));
         } else {
@@ -12568,17 +12568,17 @@ function formatError(error62, mapper = (issue2) => issue2.message) {
 }
 function treeifyError(error62, mapper = (issue2) => issue2.message) {
   const result = { errors: [] };
-  const processError = (error63, path10 = []) => {
+  const processError = (error63, path11 = []) => {
     var _a3;
     for (const issue2 of error63.issues) {
       if (issue2.code === "invalid_union" && issue2.errors.length) {
-        issue2.errors.map((issues) => processError({ issues }, [...path10, ...issue2.path]));
+        issue2.errors.map((issues) => processError({ issues }, [...path11, ...issue2.path]));
       } else if (issue2.code === "invalid_key") {
-        processError({ issues: issue2.issues }, [...path10, ...issue2.path]);
+        processError({ issues: issue2.issues }, [...path11, ...issue2.path]);
       } else if (issue2.code === "invalid_element") {
-        processError({ issues: issue2.issues }, [...path10, ...issue2.path]);
+        processError({ issues: issue2.issues }, [...path11, ...issue2.path]);
       } else {
-        const fullpath = [...path10, ...issue2.path];
+        const fullpath = [...path11, ...issue2.path];
         if (fullpath.length === 0) {
           result.errors.push(mapper(issue2));
           continue;
@@ -12617,8 +12617,8 @@ function treeifyError(error62, mapper = (issue2) => issue2.message) {
 }
 function toDotPath(_path) {
   const segs = [];
-  const path10 = _path.map((seg) => typeof seg === "object" ? seg.key : seg);
-  for (const seg of path10) {
+  const path11 = _path.map((seg) => typeof seg === "object" ? seg.key : seg);
+  for (const seg of path11) {
     if (typeof seg === "number")
       segs.push(`[${seg}]`);
     else if (typeof seg === "symbol")
@@ -28169,11 +28169,11 @@ function normalizeObjectSchema(schema) {
   }
   return void 0;
 }
-function getDotPath(path10) {
-  if (path10.length === 0) {
+function getDotPath(path11) {
+  if (path11.length === 0) {
     return "object root";
   }
-  return path10.reduce((acc, seg, index) => {
+  return path11.reduce((acc, seg, index) => {
     if (index === 0) {
       return String(seg);
     }
@@ -30400,13 +30400,13 @@ function resolveRef(ref, ctx) {
   if (!ref.startsWith("#")) {
     throw new Error("External $ref is not supported, only local refs (#/...) are allowed");
   }
-  const path10 = ref.slice(1).split("/").filter(Boolean);
-  if (path10.length === 0) {
+  const path11 = ref.slice(1).split("/").filter(Boolean);
+  if (path11.length === 0) {
     return ctx.rootSchema;
   }
   const defsKey = ctx.version === "draft-2020-12" ? "$defs" : "definitions";
-  if (path10[0] === defsKey) {
-    const key = path10[1] === void 0 ? void 0 : decodeJSONPointerSegment(path10[1]);
+  if (path11[0] === defsKey) {
+    const key = path11[1] === void 0 ? void 0 : decodeJSONPointerSegment(path11[1]);
     if (!key || !ctx.defs[key]) {
       throw new Error(`Reference not found: ${ref}`);
     }
@@ -41086,7 +41086,9 @@ async function loadState(dataDir) {
       workspaceSnapshots: sanitizeWorkspaceSnapshots(parsed.workspaceSnapshots),
       lang: parsed.lang && ["zh", "en", "ja", "ko"].includes(parsed.lang) ? parsed.lang : "zh",
       previewDock: parsed.previewDock && ["right", "bottom", "top", "left"].includes(parsed.previewDock) ? parsed.previewDock : void 0,
-      termDock: parsed.termDock && ["bottom", "top", "right"].includes(parsed.termDock) ? parsed.termDock : void 0
+      termDock: parsed.termDock && ["bottom", "top", "right"].includes(parsed.termDock) ? parsed.termDock : void 0,
+      ignoredUpdateId: typeof parsed.ignoredUpdateId === "string" && parsed.ignoredUpdateId.trim() ? parsed.ignoredUpdateId.trim() : void 0,
+      lastUpdateCheckMs: typeof parsed.lastUpdateCheckMs === "number" && Number.isFinite(parsed.lastUpdateCheckMs) ? parsed.lastUpdateCheckMs : void 0
     };
   } catch {
     return { ...DEFAULT_STATE };
@@ -41116,9 +41118,593 @@ async function saveState(dataDir, patch) {
   return next;
 }
 
+// src/updater.ts
+import { execFile as execFile5 } from "node:child_process";
+import * as fs6 from "node:fs/promises";
+import * as os9 from "node:os";
+import * as path9 from "node:path";
+import { promisify } from "node:util";
+var execFileAsync = promisify(execFile5);
+var DEFAULT_GITHUB_REPO = "elphen-wang/antigravity-file-tree";
+var GITHUB_HEADERS = {
+  Accept: "application/vnd.github+json",
+  "User-Agent": "antigravity-file-tree-updater"
+};
+function parseGithubRepoSlug(rawUrl) {
+  const s = rawUrl.trim();
+  const m = s.match(/github\.com[:/]([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+?)(?:\.git)?(?:\/)?$/i);
+  return m ? m[1] : null;
+}
+async function runGit(cwd, args, timeoutMs = 15e3) {
+  const { stdout } = await execFileAsync("git", args, {
+    cwd,
+    timeout: timeoutMs,
+    maxBuffer: 4 * 1024 * 1024
+  });
+  return stdout.trim();
+}
+async function pathExists(p) {
+  try {
+    await fs6.access(p);
+    return true;
+  } catch {
+    return false;
+  }
+}
+async function readLocalPkgInfo(pluginRoot) {
+  try {
+    const raw = await fs6.readFile(path9.join(pluginRoot, "package.json"), "utf8");
+    const pkg = JSON.parse(raw);
+    const repoRaw = typeof pkg.repository === "string" ? pkg.repository : typeof pkg.repository?.url === "string" ? pkg.repository.url : "";
+    return {
+      version: typeof pkg.version === "string" && pkg.version ? pkg.version : "0.1.0",
+      repo: parseGithubRepoSlug(repoRaw) || void 0
+    };
+  } catch {
+    return { version: "0.1.0" };
+  }
+}
+async function resolveGithubRepo(pluginRoot) {
+  const pkg = await readLocalPkgInfo(pluginRoot);
+  const hasGit = await pathExists(path9.join(pluginRoot, ".git"));
+  let currentCommit;
+  let gitRepo;
+  if (hasGit) {
+    try {
+      const sha = await runGit(pluginRoot, ["rev-parse", "HEAD"], 5e3);
+      if (/^[0-9a-f]{7,40}$/i.test(sha)) currentCommit = sha;
+    } catch {
+    }
+    try {
+      const remoteUrl = await runGit(pluginRoot, ["remote", "get-url", "origin"], 5e3);
+      gitRepo = parseGithubRepoSlug(remoteUrl) || void 0;
+    } catch {
+    }
+  }
+  return {
+    repo: gitRepo || pkg.repo || DEFAULT_GITHUB_REPO,
+    installMethod: hasGit ? "git" : "archive",
+    currentVersion: pkg.version,
+    currentCommit
+  };
+}
+function parseSemver(v) {
+  const m = v.trim().replace(/^v/i, "").match(/^(\d+)\.(\d+)\.(\d+)/);
+  if (!m) return null;
+  return [Number(m[1]), Number(m[2]), Number(m[3])];
+}
+function compareSemver(a, b) {
+  const pa = parseSemver(a);
+  const pb = parseSemver(b);
+  if (!pa || !pb) return a === b ? 0 : 1;
+  for (let i = 0; i < 3; i++) {
+    if (pa[i] !== pb[i]) return pa[i] > pb[i] ? 1 : -1;
+  }
+  return 0;
+}
+function extractHighlightsFromNotes(notes) {
+  const lines = notes.split(/\r?\n/).map((l) => l.trim()).filter((l) => /^[-*•]\s+/.test(l)).map((l) => l.replace(/^[-*•]\s+/, "").trim()).filter(Boolean);
+  if (lines.length > 0) return lines.slice(0, 12);
+  return notes.split(/\r?\n/).map((l) => l.trim()).filter((l) => l.length > 0 && !l.startsWith("#")).slice(0, 8);
+}
+async function fetchGithubJson(url2, timeoutMs = 8e3) {
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+  try {
+    const res = await fetch(url2, { headers: GITHUB_HEADERS, signal: ctrl.signal });
+    if (!res.ok) return { status: res.status };
+    const data = await res.json();
+    return { status: res.status, data };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+async function fetchText(url2, timeoutMs = 8e3) {
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+  try {
+    const res = await fetch(url2, {
+      headers: { "User-Agent": "antigravity-file-tree-updater" },
+      signal: ctrl.signal
+    });
+    if (!res.ok) return { status: res.status };
+    return { status: res.status, text: await res.text() };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+function decodeXmlEntities(str) {
+  return str.replace(/&amp;/g, "&").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&apos;/g, "'");
+}
+async function checkViaGitFallback(pluginRoot, info, currentCommit) {
+  if (info.installMethod !== "git" || !currentCommit) return null;
+  const repoUrl = `https://github.com/${info.repo}`;
+  try {
+    await runGit(pluginRoot, ["fetch", "--quiet", "origin", "main", "--tags"], 15e3);
+    const latestSha = await runGit(pluginRoot, ["rev-parse", "origin/main"], 5e3);
+    const latestShort = latestSha.slice(0, 7);
+    const currentShort = currentCommit.slice(0, 7);
+    const countRaw = await runGit(
+      pluginRoot,
+      ["rev-list", "--count", `${currentCommit}..origin/main`],
+      5e3
+    );
+    const aheadBy = Number.parseInt(countRaw, 10) || 0;
+    if (aheadBy <= 0) {
+      return {
+        ok: true,
+        repo: info.repo,
+        repoUrl,
+        hasUpdate: false,
+        currentVersion: info.currentVersion,
+        currentCommit: currentShort,
+        latestCommit: latestShort,
+        highlights: [],
+        releaseUrl: repoUrl,
+        canAutoUpdate: true,
+        installMethod: "git"
+      };
+    }
+    const logRaw = await runGit(
+      pluginRoot,
+      ["log", "-n", "12", "--format=%s (%h)", `${currentCommit}..origin/main`],
+      5e3
+    );
+    const highlights = logRaw.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+    const publishedAt = await runGit(pluginRoot, ["log", "-n", "1", "--format=%cI", "origin/main"], 5e3).catch(
+      () => void 0
+    );
+    let latestVersion;
+    try {
+      const remotePkgRaw = await runGit(pluginRoot, ["show", "origin/main:package.json"], 5e3);
+      const remotePkg = JSON.parse(remotePkgRaw);
+      if (remotePkg.version && compareSemver(remotePkg.version, info.currentVersion) > 0) {
+        latestVersion = `v${remotePkg.version}`;
+      }
+    } catch {
+    }
+    return {
+      ok: true,
+      repo: info.repo,
+      repoUrl,
+      hasUpdate: true,
+      source: "commit",
+      updateId: latestVersion || latestShort,
+      currentVersion: info.currentVersion,
+      currentCommit: currentShort,
+      latestVersion,
+      latestCommit: latestShort,
+      aheadBy,
+      publishedAt,
+      releaseTitle: latestVersion ? `${latestVersion} (${latestShort})` : `main \xB7 ${latestShort} (+${aheadBy})`,
+      highlights,
+      releaseUrl: `${repoUrl}/compare/${currentShort}...main`,
+      canAutoUpdate: true,
+      installMethod: "git"
+    };
+  } catch {
+    return null;
+  }
+}
+async function checkViaAtomFallback(info, currentCommit) {
+  const repoUrl = `https://github.com/${info.repo}`;
+  const currentShort = currentCommit ? currentCommit.slice(0, 7) : void 0;
+  try {
+    const atomRes = await fetchText(`${repoUrl}/commits/main.atom`, 9e3);
+    if (atomRes.status !== 200 || !atomRes.text) return null;
+    const entries = [];
+    const entryRx = /<entry>([\s\S]*?)<\/entry>/g;
+    let m;
+    while ((m = entryRx.exec(atomRes.text)) !== null && entries.length < 15) {
+      const block = m[1];
+      const shaMatch = block.match(/\/commit\/([0-9a-f]{7,40})/i);
+      const titleMatch = block.match(/<title>([\s\S]*?)<\/title>/i);
+      const updMatch = block.match(/<updated>([\s\S]*?)<\/updated>/i);
+      if (shaMatch) {
+        entries.push({
+          sha: shaMatch[1],
+          title: titleMatch ? decodeXmlEntities(titleMatch[1].trim()) : "",
+          updated: updMatch ? updMatch[1].trim() : void 0
+        });
+      }
+    }
+    if (entries.length === 0) return null;
+    const latest = entries[0];
+    const latestShort = latest.sha.slice(0, 7);
+    if (currentCommit) {
+      const idx = entries.findIndex((e) => e.sha.startsWith(currentCommit) || currentCommit.startsWith(e.sha));
+      if (idx === 0) {
+        return {
+          ok: true,
+          repo: info.repo,
+          repoUrl,
+          hasUpdate: false,
+          currentVersion: info.currentVersion,
+          currentCommit: currentShort,
+          latestCommit: latestShort,
+          highlights: [],
+          releaseUrl: repoUrl,
+          canAutoUpdate: true,
+          installMethod: info.installMethod
+        };
+      }
+      if (idx > 0) {
+        const newer = entries.slice(0, idx);
+        return {
+          ok: true,
+          repo: info.repo,
+          repoUrl,
+          hasUpdate: true,
+          source: "commit",
+          updateId: latestShort,
+          currentVersion: info.currentVersion,
+          currentCommit: currentShort,
+          latestCommit: latestShort,
+          aheadBy: newer.length,
+          publishedAt: latest.updated,
+          releaseTitle: `main \xB7 ${latestShort} (+${newer.length})`,
+          highlights: newer.map((e) => `${e.title} (${e.sha.slice(0, 7)})`),
+          releaseUrl: `${repoUrl}/compare/${currentShort}...main`,
+          canAutoUpdate: true,
+          installMethod: info.installMethod
+        };
+      }
+    }
+    const rawPkg = await fetchText(
+      `https://raw.githubusercontent.com/${info.repo}/main/package.json`,
+      8e3
+    );
+    if (rawPkg.status === 200 && rawPkg.text) {
+      const parsed = JSON.parse(rawPkg.text);
+      if (parsed.version && compareSemver(parsed.version, info.currentVersion) > 0) {
+        return {
+          ok: true,
+          repo: info.repo,
+          repoUrl,
+          hasUpdate: true,
+          source: "commit",
+          updateId: `v${parsed.version}`,
+          currentVersion: info.currentVersion,
+          currentCommit: currentShort,
+          latestVersion: `v${parsed.version}`,
+          latestCommit: latestShort,
+          publishedAt: latest.updated,
+          releaseTitle: `v${parsed.version} (${latestShort})`,
+          highlights: entries.slice(0, 6).map((e) => `${e.title} (${e.sha.slice(0, 7)})`),
+          releaseUrl: `${repoUrl}/commits/main`,
+          canAutoUpdate: true,
+          installMethod: info.installMethod
+        };
+      }
+    }
+    return {
+      ok: true,
+      repo: info.repo,
+      repoUrl,
+      hasUpdate: false,
+      currentVersion: info.currentVersion,
+      currentCommit: currentShort,
+      latestCommit: latestShort,
+      highlights: [],
+      releaseUrl: repoUrl,
+      canAutoUpdate: true,
+      installMethod: info.installMethod
+    };
+  } catch {
+    return null;
+  }
+}
+async function checkForGithubUpdate(pluginRoot, overrideCommit) {
+  const info = await resolveGithubRepo(pluginRoot);
+  const currentCommit = overrideCommit || info.currentCommit;
+  const currentShort = currentCommit ? currentCommit.slice(0, 7) : void 0;
+  const repoUrl = `https://github.com/${info.repo}`;
+  try {
+    const rel = await fetchGithubJson(`https://api.github.com/repos/${info.repo}/releases/latest`);
+    if (rel.status === 200 && rel.data && rel.data.tag_name && !rel.data.draft) {
+      const latestTag = rel.data.tag_name.trim();
+      if (compareSemver(latestTag, info.currentVersion) > 0) {
+        const body = (rel.data.body || "").trim();
+        return {
+          ok: true,
+          repo: info.repo,
+          repoUrl,
+          hasUpdate: true,
+          source: "release",
+          updateId: latestTag,
+          currentVersion: info.currentVersion,
+          currentCommit: currentShort,
+          latestVersion: latestTag,
+          publishedAt: rel.data.published_at,
+          releaseTitle: rel.data.name || latestTag,
+          releaseNotes: body || void 0,
+          highlights: body ? extractHighlightsFromNotes(body) : [rel.data.name || latestTag],
+          releaseUrl: rel.data.html_url || `${repoUrl}/releases/latest`,
+          canAutoUpdate: true,
+          installMethod: info.installMethod
+        };
+      }
+    }
+    const headRes = await fetchGithubJson(`https://api.github.com/repos/${info.repo}/commits/main`);
+    if (headRes.status !== 200 || !headRes.data?.sha) {
+      const gitFb = await checkViaGitFallback(pluginRoot, info, currentCommit);
+      if (gitFb) return gitFb;
+      const atomFb = await checkViaAtomFallback(info, currentCommit);
+      if (atomFb) return atomFb;
+      return {
+        ok: false,
+        repo: info.repo,
+        repoUrl,
+        hasUpdate: false,
+        currentVersion: info.currentVersion,
+        currentCommit: currentShort,
+        highlights: [],
+        canAutoUpdate: true,
+        installMethod: info.installMethod,
+        error: `GitHub API returned HTTP ${headRes.status}`
+      };
+    }
+    const latestSha = headRes.data.sha;
+    const latestShort = latestSha.slice(0, 7);
+    if (currentCommit && latestSha.startsWith(currentCommit)) {
+      return {
+        ok: true,
+        repo: info.repo,
+        repoUrl,
+        hasUpdate: false,
+        currentVersion: info.currentVersion,
+        currentCommit: currentShort,
+        latestCommit: latestShort,
+        highlights: [],
+        releaseUrl: repoUrl,
+        canAutoUpdate: true,
+        installMethod: info.installMethod
+      };
+    }
+    if (currentCommit) {
+      const cmp = await fetchGithubJson(`https://api.github.com/repos/${info.repo}/compare/${encodeURIComponent(currentCommit)}...main`);
+      if (cmp.status === 200 && cmp.data) {
+        const aheadBy = cmp.data.ahead_by ?? 0;
+        if ((cmp.data.status === "ahead" || cmp.data.status === "diverged") && aheadBy > 0) {
+          const commits = (cmp.data.commits || []).slice(-12).reverse();
+          const highlights = commits.map((c) => {
+            const firstLine = (c.commit?.message || "").split(/\r?\n/)[0].trim();
+            const short = (c.sha || "").slice(0, 7);
+            return firstLine ? short ? `${firstLine} (${short})` : firstLine : "";
+          }).filter(Boolean);
+          return {
+            ok: true,
+            repo: info.repo,
+            repoUrl,
+            hasUpdate: true,
+            source: "commit",
+            updateId: latestShort,
+            currentVersion: info.currentVersion,
+            currentCommit: currentShort,
+            latestCommit: latestShort,
+            aheadBy,
+            publishedAt: headRes.data.commit?.committer?.date,
+            releaseTitle: `main \xB7 ${latestShort} (+${aheadBy})`,
+            highlights: highlights.length > 0 ? highlights : [(headRes.data.commit?.message || "").split("\n")[0]],
+            releaseUrl: cmp.data.html_url || `${repoUrl}/commits/main`,
+            canAutoUpdate: true,
+            installMethod: info.installMethod
+          };
+        }
+        return {
+          ok: true,
+          repo: info.repo,
+          repoUrl,
+          hasUpdate: false,
+          currentVersion: info.currentVersion,
+          currentCommit: currentShort,
+          latestCommit: latestShort,
+          highlights: [],
+          releaseUrl: repoUrl,
+          canAutoUpdate: true,
+          installMethod: info.installMethod
+        };
+      }
+      const gitFb = await checkViaGitFallback(pluginRoot, info, currentCommit);
+      if (gitFb) return gitFb;
+      const atomFb = await checkViaAtomFallback(info, currentCommit);
+      if (atomFb) return atomFb;
+    }
+    const remotePkgRes = await fetchGithubJson(
+      `https://api.github.com/repos/${info.repo}/contents/package.json?ref=main`
+    );
+    if (remotePkgRes.status === 200 && remotePkgRes.data?.content) {
+      try {
+        const remotePkg = JSON.parse(
+          Buffer.from(remotePkgRes.data.content, "base64").toString("utf8")
+        );
+        if (remotePkg.version && compareSemver(remotePkg.version, info.currentVersion) > 0) {
+          const firstMsg = (headRes.data.commit?.message || "").split(/\r?\n/)[0].trim();
+          return {
+            ok: true,
+            repo: info.repo,
+            repoUrl,
+            hasUpdate: true,
+            source: "commit",
+            updateId: `v${remotePkg.version}`,
+            currentVersion: info.currentVersion,
+            latestVersion: `v${remotePkg.version}`,
+            latestCommit: latestShort,
+            publishedAt: headRes.data.commit?.committer?.date,
+            releaseTitle: `v${remotePkg.version} (${latestShort})`,
+            highlights: firstMsg ? [firstMsg] : [],
+            releaseUrl: `${repoUrl}/commits/main`,
+            canAutoUpdate: true,
+            installMethod: info.installMethod
+          };
+        }
+      } catch {
+      }
+    }
+    return {
+      ok: true,
+      repo: info.repo,
+      repoUrl,
+      hasUpdate: false,
+      currentVersion: info.currentVersion,
+      currentCommit: currentShort,
+      latestCommit: latestShort,
+      highlights: [],
+      releaseUrl: repoUrl,
+      canAutoUpdate: true,
+      installMethod: info.installMethod
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      repo: info.repo,
+      repoUrl,
+      hasUpdate: false,
+      currentVersion: info.currentVersion,
+      currentCommit: currentShort,
+      highlights: [],
+      canAutoUpdate: true,
+      installMethod: info.installMethod,
+      error: err instanceof Error ? err.message : String(err)
+    };
+  }
+}
+async function applyGithubUpdate(pluginRoot, targetRef) {
+  const info = await resolveGithubRepo(pluginRoot);
+  if (info.installMethod === "git") {
+    try {
+      const dirty = await runGit(pluginRoot, ["status", "--porcelain", "--untracked-files=no"], 6e3);
+      if (dirty.length > 0) {
+        return {
+          ok: false,
+          method: "git",
+          error: "\u672C\u5730\u63D2\u4EF6\u76EE\u5F55\u5B58\u5728\u672A\u63D0\u4EA4\u4FEE\u6539\uFF0C\u4E3A\u4FDD\u62A4\u4F60\u7684\u6539\u52A8\u5DF2\u53D6\u6D88\u81EA\u52A8\u8986\u76D6\u3002\u8BF7\u624B\u52A8\u6267\u884C git pull\u3002"
+        };
+      }
+      await runGit(pluginRoot, ["fetch", "origin", "main", "--tags"], 25e3);
+      await runGit(pluginRoot, ["pull", "--ff-only", "origin", "main"], 25e3);
+      const newSha = await runGit(pluginRoot, ["rev-parse", "--short", "HEAD"], 5e3);
+      const pkg = await readLocalPkgInfo(pluginRoot);
+      scheduleHotMcpRefresh();
+      return {
+        ok: true,
+        method: "git",
+        newVersion: pkg.version,
+        newCommit: newSha,
+        needsReload: true
+      };
+    } catch (err) {
+      return {
+        ok: false,
+        method: "git",
+        error: err instanceof Error ? err.message : String(err)
+      };
+    }
+  }
+  const tmpDir = await fs6.mkdtemp(path9.join(os9.tmpdir(), "agy-ft-update-"));
+  try {
+    const ref = targetRef && /^[A-Za-z0-9_.-]+$/.test(targetRef) ? targetRef : "main";
+    const tarUrl = ref.startsWith("v") ? `https://github.com/${info.repo}/archive/refs/tags/${encodeURIComponent(ref)}.tar.gz` : `https://github.com/${info.repo}/archive/refs/heads/${encodeURIComponent(ref)}.tar.gz`;
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 3e4);
+    let buf;
+    try {
+      const res = await fetch(tarUrl, { headers: GITHUB_HEADERS, signal: ctrl.signal });
+      if (!res.ok) throw new Error(`Download failed: HTTP ${res.status}`);
+      buf = Buffer.from(await res.arrayBuffer());
+    } finally {
+      clearTimeout(timer);
+    }
+    const tarFile = path9.join(tmpDir, "update.tar.gz");
+    const extractDir = path9.join(tmpDir, "extracted");
+    await fs6.writeFile(tarFile, buf);
+    await fs6.mkdir(extractDir, { recursive: true });
+    await execFileAsync("tar", ["-xzf", tarFile, "-C", extractDir], { timeout: 2e4 });
+    const topEntries = await fs6.readdir(extractDir);
+    const srcRoot = topEntries.length > 0 ? path9.join(extractDir, topEntries[0]) : extractDir;
+    const itemsToCopy = [
+      "dist",
+      "src",
+      "assets",
+      "scripts",
+      "plugin.json",
+      "mcp_config.json",
+      "package.json",
+      "package-lock.json",
+      "tsconfig.json",
+      "README.md",
+      "README.zh-CN.md",
+      "README.ja.md",
+      "README.ko.md",
+      "LICENSE"
+    ];
+    for (const item of itemsToCopy) {
+      const from = path9.join(srcRoot, item);
+      if (await pathExists(from)) {
+        const to = path9.join(pluginRoot, item);
+        await fs6.cp(from, to, { recursive: true, force: true });
+      }
+    }
+    const pkg = await readLocalPkgInfo(pluginRoot);
+    scheduleHotMcpRefresh();
+    return {
+      ok: true,
+      method: "archive",
+      newVersion: pkg.version,
+      needsReload: true
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      method: "archive",
+      error: err instanceof Error ? err.message : String(err)
+    };
+  } finally {
+    await fs6.rm(tmpDir, { recursive: true, force: true }).catch(() => {
+    });
+  }
+}
+function scheduleHotMcpRefresh() {
+  const token = process.env.ANTIGRAVITY_CSRF_TOKEN;
+  if (!token) return;
+  const addr = process.env.ANTIGRAVITY_LS_ADDRESS || "localhost:5387";
+  setTimeout(() => {
+    void fetch(`http://${addr}/exa.language_server_pb.LanguageServerService/RefreshMcpServers`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "x-codeium-csrf-token": token
+      },
+      body: JSON.stringify({ serverName: "file-tree_file_tree" })
+    }).catch(() => {
+    });
+  }, 700);
+}
+
 // src/server.ts
 var APP_URI = "ui://file-tree/app.html";
-var __dirname = path9.dirname(fileURLToPath(import.meta.url));
+var __dirname = path10.dirname(fileURLToPath(import.meta.url));
+var PLUGIN_ROOT = path10.resolve(__dirname, "..");
 function parseDataDir() {
   for (const arg of process.argv.slice(2)) {
     if (arg.startsWith("--data-dir=")) {
@@ -41126,12 +41712,12 @@ function parseDataDir() {
       if (val) return val;
     }
   }
-  return path9.join(os9.homedir(), ".gemini", "config", "plugins", "file-tree", ".data");
+  return path10.join(os10.homedir(), ".gemini", "config", "plugins", "file-tree", ".data");
 }
 var DATA_DIR = parseDataDir();
 async function readAppHtml() {
-  const htmlPath = process.env.FILE_TREE_APP_HTML || path9.resolve(__dirname, "app.html");
-  return fs6.readFile(htmlPath, "utf8");
+  const htmlPath = process.env.FILE_TREE_APP_HTML || path10.resolve(__dirname, "app.html");
+  return fs7.readFile(htmlPath, "utf8");
 }
 var remoteTargetSchema = external_exports.object({
   host: external_exports.string().min(1),
@@ -41222,7 +41808,7 @@ async function buildInitPayload(args) {
       }
     }
   } else {
-    const localPath = expandLocalPath(args?.path || state.lastLocalPath || os9.homedir());
+    const localPath = expandLocalPath(args?.path || state.lastLocalPath || os10.homedir());
     if (args?.path) {
       overrideTarget = { mode: "local", path: localPath };
     }
@@ -41230,7 +41816,7 @@ async function buildInitPayload(args) {
       initialListing = await listLocalDir(localPath, state.showHidden);
     } catch (err) {
       try {
-        initialListing = await listLocalDir(os9.homedir(), state.showHidden);
+        initialListing = await listLocalDir(os10.homedir(), state.showHidden);
         initialError = `Saved path unavailable (${localPath}), fell back to home directory.`;
       } catch (fallbackErr) {
         initialError = fallbackErr instanceof Error ? fallbackErr.message : String(fallbackErr);
@@ -41569,7 +42155,9 @@ var saveStateSchema = external_exports.object({
   ).optional(),
   lang: external_exports.enum(["zh", "en", "ja", "ko"]).optional(),
   previewDock: external_exports.enum(["right", "bottom", "top", "left"]).optional(),
-  termDock: external_exports.enum(["bottom", "top", "right"]).optional()
+  termDock: external_exports.enum(["bottom", "top", "right"]).optional(),
+  ignoredUpdateId: external_exports.string().optional(),
+  lastUpdateCheckMs: external_exports.number().optional()
 });
 registerAppTool(
   server,
@@ -41583,6 +42171,45 @@ registerAppTool(
   async (patch) => {
     const saved = await saveState(DATA_DIR, patch);
     return appJsonResult({ state: saved });
+  }
+);
+var checkUpdateSchema = external_exports.object({
+  force: external_exports.boolean().optional(),
+  overrideCommit: external_exports.string().optional()
+});
+registerAppTool(
+  server,
+  "ft_check_update",
+  {
+    title: "Check GitHub for updates",
+    description: "Check whether a newer release or commit is available on GitHub.",
+    inputSchema: checkUpdateSchema,
+    _meta: APP_ONLY_META
+  },
+  async ({ overrideCommit }) => {
+    const res = await checkForGithubUpdate(PLUGIN_ROOT, overrideCommit);
+    if (res.ok) {
+      await saveState(DATA_DIR, { lastUpdateCheckMs: Date.now() }).catch(() => {
+      });
+    }
+    return appJsonResult(res);
+  }
+);
+var applyUpdateSchema = external_exports.object({
+  targetRef: external_exports.string().optional()
+});
+registerAppTool(
+  server,
+  "ft_apply_update",
+  {
+    title: "Download and apply update",
+    description: "Download the latest version from GitHub and update the plugin files.",
+    inputSchema: applyUpdateSchema,
+    _meta: APP_ONLY_META
+  },
+  async ({ targetRef }) => {
+    const res = await applyGithubUpdate(PLUGIN_ROOT, targetRef);
+    return appJsonResult(res);
   }
 );
 var testSshSchema = external_exports.object({
@@ -42285,15 +42912,15 @@ registerAppTool(
     const cleanB64 = base643.replace(/^data:[^;]+;base64,/, "").replace(/\s+/g, "");
     const rawBuf = Buffer.from(cleanB64, "base64");
     const isJpeg = mimeType.toLowerCase().includes("jpeg") || mimeType.toLowerCase().includes("jpg");
-    const tmpIn = path9.join(os9.tmpdir(), `agy-ft-clip-${process.pid}-${Date.now()}.${isJpeg ? "jpg" : "png"}`);
-    const tmpPng = path9.join(os9.tmpdir(), `agy-ft-clip-${process.pid}-${Date.now()}.png`);
+    const tmpIn = path10.join(os10.tmpdir(), `agy-ft-clip-${process.pid}-${Date.now()}.${isJpeg ? "jpg" : "png"}`);
+    const tmpPng = path10.join(os10.tmpdir(), `agy-ft-clip-${process.pid}-${Date.now()}.png`);
     try {
-      await fs6.writeFile(tmpIn, rawBuf);
+      await fs7.writeFile(tmpIn, rawBuf);
       let pngPath = tmpIn;
       if (process.platform === "darwin") {
         if (isJpeg) {
           await new Promise((resolve3, reject) => {
-            execFile5(
+            execFile6(
               "sips",
               ["-s", "format", "png", tmpIn, "--out", tmpPng],
               { timeout: 8e3 },
@@ -42304,7 +42931,7 @@ registerAppTool(
         }
         const escaped = pngPath.replace(/\\/g, "\\\\").replace(/"/g, '\\"');
         await new Promise((resolve3, reject) => {
-          execFile5(
+          execFile6(
             "osascript",
             ["-e", `set the clipboard to (read (POSIX file "${escaped}") as \xABclass PNGf\xBB)`],
             { timeout: 8e3 },
@@ -42323,9 +42950,9 @@ registerAppTool(
         content: [{ type: "text", text: err instanceof Error ? err.message : String(err) }]
       };
     } finally {
-      await fs6.unlink(tmpIn).catch(() => {
+      await fs7.unlink(tmpIn).catch(() => {
       });
-      if (tmpPng !== tmpIn) await fs6.unlink(tmpPng).catch(() => {
+      if (tmpPng !== tmpIn) await fs7.unlink(tmpPng).catch(() => {
       });
     }
   }

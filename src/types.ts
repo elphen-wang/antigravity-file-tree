@@ -308,6 +308,39 @@ export interface PersistedState {
   lang?: UiLang;
   previewDock?: DockPosition;
   termDock?: TermDockPosition;
+  ignoredUpdateId?: string;
+  lastUpdateCheckMs?: number;
+}
+
+export interface UpdateCheckResult {
+  ok: boolean;
+  repo: string;
+  repoUrl: string;
+  hasUpdate: boolean;
+  source?: "release" | "commit";
+  updateId?: string;
+  currentVersion: string;
+  currentCommit?: string;
+  latestVersion?: string;
+  latestCommit?: string;
+  aheadBy?: number;
+  publishedAt?: string;
+  releaseTitle?: string;
+  releaseNotes?: string;
+  highlights: string[];
+  releaseUrl?: string;
+  canAutoUpdate: boolean;
+  installMethod: "git" | "archive";
+  error?: string;
+}
+
+export interface UpdateApplyResult {
+  ok: boolean;
+  method: "git" | "archive";
+  newVersion?: string;
+  newCommit?: string;
+  needsReload?: boolean;
+  error?: string;
 }
 
 export interface QuickRoot {

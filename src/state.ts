@@ -170,6 +170,14 @@ export async function loadState(dataDir: string): Promise<PersistedState> {
         parsed.termDock && ["bottom", "top", "right"].includes(parsed.termDock)
           ? parsed.termDock
           : undefined,
+      ignoredUpdateId:
+        typeof parsed.ignoredUpdateId === "string" && parsed.ignoredUpdateId.trim()
+          ? parsed.ignoredUpdateId.trim()
+          : undefined,
+      lastUpdateCheckMs:
+        typeof parsed.lastUpdateCheckMs === "number" && Number.isFinite(parsed.lastUpdateCheckMs)
+          ? parsed.lastUpdateCheckMs
+          : undefined,
     };
   } catch {
     return { ...DEFAULT_STATE };

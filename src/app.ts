@@ -48,6 +48,8 @@ import type {
   TermDockPosition,
   TreeEntry,
   UiLang,
+  UpdateApplyResult,
+  UpdateCheckResult,
   WorkspaceSnapshot,
 } from "./types.js";
 
@@ -288,6 +290,12 @@ interface FileInfoModalState {
 
 let ctxMenuState: ContextMenuState | null = null;
 let fileInfoModalState: FileInfoModalState | null = null;
+let availableUpdate: UpdateCheckResult | null = null;
+let updateModalOpen = false;
+let updateChecking = false;
+let updateApplying = false;
+let updateApplyResult: UpdateApplyResult | null = null;
+let updateAutoCheckScheduled = false;
 let fileWatchTimer: number | null = null;
 let fileWatchInFlight = false;
 let lastRenderedPdfPath = "";
@@ -1625,7 +1633,27 @@ function renderInstanceBar(): void {
 
   const recallOtherWin = !detachedState ? remoteStandaloneWindows[0] : undefined;
 
+  const hasVisibleUpdate = Boolean(
+    availableUpdate &&
+      availableUpdate.hasUpdate &&
+      availableUpdate.updateId &&
+      availableUpdate.updateId !== persisted.ignoredUpdateId
+  );
+
+  const updateBtnHtml = hasVisibleUpdate
+    ? `<button class="ft-update-pill" data-action="open-update-modal" title="${escapeHtml(
+        tr("updateModalTitle")
+      )}"><span class="ft-update-dot"></span><span>⬆ ${escapeHtml(
+        tr("updateAvailable")
+      )}</span></button>`
+    : `<button class="icon-btn" data-action="check-update-manual" title="${escapeHtml(
+        tr("updateCheckTip")
+      )}" ${updateChecking ? "disabled" : ""}>${
+        updateChecking ? `<span class="spinner" style="width:11px;height:11px"></span>` : "⬆"
+      }</button>`;
+
   const langSelectHtml = `
+    ${updateBtnHtml}
     <select id="ft-lang-select" class="ft-lang-select" title="${escapeHtml(tr("langTip"))}">
       ${LANG_OPTIONS.map(
         (l) =>
@@ -2741,6 +2769,7 @@ function applyInitPayload(payload: AppInitPayload): void {
     if (persisted.lang && ["zh", "en", "ja", "ko"].includes(persisted.lang)) {
       uiLang = persisted.lang;
     }
+    scheduleAutoUpdateCheck();
   }
   sshConfigHosts = payload.sshConfigHosts || [];
   quickRoots = payload.quickRoots || [];
@@ -4036,6 +4065,7 @@ function mountShell(): void {
     <div id="ft-toast" class="toast"></div>
     <div id="ft-ctx-menu" class="ft-ctx-menu" role="menu"></div>
     <div id="ft-info-modal" class="ft-info-backdrop" role="dialog" aria-modal="true"></div>
+    <div id="ft-update-modal" class="ft-info-backdrop" role="dialog" aria-modal="true"></div>
     <input id="ft-agent-file-input" type="file" multiple style="display:none" />
   `;
   const stage = document.getElementById("ft-term-stage");
@@ -6522,6 +6552,224 @@ async function openFileInfoModal(targetPath: string, name?: string): Promise<voi
   }
 }
 
+// --- GitHub Update Checker & 1-Click Updater ---
+function scheduleAutoUpdateCheck(): void {
+  if (updateAutoCheckScheduled) return;
+  updateAutoCheckScheduled = true;
+  const lastCheck = persisted.lastUpdateCheckMs || 0;
+  const fourHoursMs = 4 * 60 * 60 * 1000;
+  if (Date.now() - lastCheck < fourHoursMs) return;
+  window.setTimeout(() => {
+    void checkGithubUpdates(false);
+  }, 3000);
+}
+
+function closeUpdateModal(): void {
+  updateModalOpen = false;
+  const modal = document.getElementById("ft-update-modal");
+  if (modal) {
+    modal.classList.remove("open");
+    modal.innerHTML = "";
+  }
+}
+
+function renderUpdateModal(): void {
+  const modal = document.getElementById("ft-update-modal");
+  if (!modal) return;
+  if (!updateModalOpen || !availableUpdate) {
+    modal.classList.remove("open");
+    modal.innerHTML = "";
+    return;
+  }
+
+  const u = availableUpdate;
+  const curLabel = u.currentCommit ? `v${u.currentVersion} (${u.currentCommit})` : `v${u.currentVersion}`;
+  const latestLabel = u.latestVersion
+    ? u.latestCommit
+      ? `${u.latestVersion} (${u.latestCommit})`
+      : u.latestVersion
+    : u.releaseTitle || u.latestCommit || "latest";
+
+  const notesHtml = u.releaseNotes
+    ? `<div class="ft-update-notes md-view">${renderMarkdownSafe(u.releaseNotes)}</div>`
+    : `<div class="ft-update-notes">
+        <ul class="ft-update-highlights">
+          ${(u.highlights.length > 0 ? u.highlights : [latestLabel])
+            .map((h) => `<li>${escapeHtml(h)}</li>`)
+            .join("")}
+        </ul>
+      </div>`;
+
+  const statusHtml = updateApplying
+    ? `<div class="banner info" style="display:flex;align-items:center;gap:8px"><span class="spinner" style="width:12px;height:12px"></span><span>${escapeHtml(
+        tr("updateApplying")
+      )}</span></div>`
+    : updateApplyResult?.ok
+    ? `<div class="banner" style="background:var(--success-bg);color:var(--success);border:1px solid color-mix(in srgb, var(--success) 40%, transparent)">✅ ${escapeHtml(
+        tr("updateDoneBanner", {
+          ver: updateApplyResult.newCommit
+            ? `v${updateApplyResult.newVersion || u.currentVersion} (${updateApplyResult.newCommit})`
+            : `v${updateApplyResult.newVersion || latestLabel}`,
+        })
+      )}</div>`
+    : updateApplyResult && !updateApplyResult.ok
+    ? `<div class="banner error">${escapeHtml(updateApplyResult.error || "Update failed")}</div>`
+    : "";
+
+  const footHtml = updateApplyResult?.ok
+    ? `
+      <div class="ft-update-foot">
+        <span></span>
+        <div class="ft-update-foot-right">
+          <button class="btn btn-xs" data-action="update-close">${escapeHtml(tr("infoClose"))}</button>
+          <button class="btn btn-xs btn-primary" data-action="update-reload">${escapeHtml(
+            tr("updateReloadBtn")
+          )}</button>
+        </div>
+      </div>
+    `
+    : `
+      <div class="ft-update-foot">
+        <button class="btn btn-xs" data-action="update-ignore" ${
+          updateApplying ? "disabled" : ""
+        }>${escapeHtml(tr("updateIgnoreBtn"))}</button>
+        <div class="ft-update-foot-right">
+          <button class="btn btn-xs" data-action="update-close" ${
+            updateApplying ? "disabled" : ""
+          }>${escapeHtml(tr("updateLaterBtn"))}</button>
+          <button class="btn btn-xs btn-primary" data-action="update-apply" ${
+            updateApplying ? "disabled" : ""
+          }>${escapeHtml(tr("updateApplyBtn"))}</button>
+        </div>
+      </div>
+    `;
+
+  modal.innerHTML = `
+    <div class="ft-info-card ft-update-card">
+      <div class="ft-info-head">
+        <div class="ft-info-head-title">
+          <span>✨</span>
+          <span>${escapeHtml(tr("updateModalTitle"))}</span>
+          <span style="color:var(--fg-3);font-weight:400;font-size:11px">${escapeHtml(u.repo)}</span>
+        </div>
+        <button class="icon-btn" data-action="update-close" title="${escapeHtml(tr("infoClose"))}">${
+    ICONS.close
+  }</button>
+      </div>
+      <div class="ft-info-body">
+        <div class="ft-update-ver-row">
+          <span>${escapeHtml(tr("updateCurrent"))}:</span>
+          <span class="ft-update-ver-badge">${escapeHtml(curLabel)}</span>
+          <span style="color:var(--fg-3)">→</span>
+          <span>${escapeHtml(tr("updateLatest"))}:</span>
+          <span class="ft-update-ver-badge latest">${escapeHtml(latestLabel)}</span>
+        </div>
+        <div class="ft-update-section-title">${escapeHtml(tr("updateWhatsNew"))}</div>
+        ${notesHtml}
+        ${
+          u.releaseUrl
+            ? `<button class="ft-update-link" data-action="update-open-github">${escapeHtml(
+                tr("updateViewGithub")
+              )}</button>`
+            : ""
+        }
+        ${statusHtml}
+      </div>
+      ${footHtml}
+    </div>
+  `;
+  modal.classList.add("open");
+}
+
+async function checkGithubUpdates(manual: boolean): Promise<void> {
+  if (updateChecking) return;
+  updateChecking = true;
+  if (manual) renderInstanceBar();
+  try {
+    const res = await callTool<UpdateCheckResult>("ft_check_update", { force: manual });
+    if (!res.ok) {
+      if (manual) showToast(tr("updateCheckFailed", { err: res.error || "network" }));
+      return;
+    }
+    persisted.lastUpdateCheckMs = Date.now();
+    if (res.hasUpdate && res.updateId) {
+      availableUpdate = res;
+      updateApplyResult = null;
+      const isIgnored = !manual && res.updateId === persisted.ignoredUpdateId;
+      renderInstanceBar();
+      if (manual) {
+        updateModalOpen = true;
+        renderUpdateModal();
+      } else if (!isIgnored) {
+        showToast(
+          tr("updateFoundToast", {
+            ver: res.latestVersion || res.latestCommit || "new",
+          })
+        );
+      }
+    } else {
+      availableUpdate = null;
+      renderInstanceBar();
+      if (manual) {
+        const curVer = res.currentCommit
+          ? `v${res.currentVersion} · ${res.currentCommit}`
+          : `v${res.currentVersion}`;
+        showToast(tr("updateUpToDate", { ver: curVer }));
+      }
+    }
+  } catch (err) {
+    if (manual) {
+      showToast(
+        tr("updateCheckFailed", { err: err instanceof Error ? err.message : String(err) })
+      );
+    }
+  } finally {
+    updateChecking = false;
+    renderInstanceBar();
+  }
+}
+
+async function applyAvailableUpdate(): Promise<void> {
+  if (!availableUpdate || updateApplying) return;
+  updateApplying = true;
+  updateApplyResult = null;
+  renderUpdateModal();
+  try {
+    const ref =
+      availableUpdate.source === "release" && availableUpdate.latestVersion
+        ? availableUpdate.latestVersion
+        : "main";
+    const res = await callTool<UpdateApplyResult>("ft_apply_update", { targetRef: ref });
+    updateApplyResult = res;
+    if (res.ok) {
+      availableUpdate = { ...availableUpdate, hasUpdate: false };
+      renderInstanceBar();
+    }
+  } catch (err) {
+    updateApplyResult = {
+      ok: false,
+      method: availableUpdate.installMethod,
+      error: err instanceof Error ? err.message : String(err),
+    };
+  } finally {
+    updateApplying = false;
+    renderUpdateModal();
+  }
+}
+
+async function ignoreCurrentUpdate(): Promise<void> {
+  if (!availableUpdate?.updateId) {
+    closeUpdateModal();
+    return;
+  }
+  const id = availableUpdate.updateId;
+  persisted.ignoredUpdateId = id;
+  closeUpdateModal();
+  renderInstanceBar();
+  await persistPatch({ ignoredUpdateId: id });
+  showToast(tr("updateIgnoredToast"));
+}
+
 function renderTerminalHeader(): void {
   const header = document.getElementById("ft-term-header");
   if (!header) return;
@@ -6935,6 +7183,40 @@ function bindEvents(): void {
         case "close-file-info":
           closeFileInfoModal();
           return;
+        case "check-update-manual":
+          void checkGithubUpdates(true);
+          return;
+        case "open-update-modal":
+          if (availableUpdate) {
+            updateModalOpen = true;
+            renderUpdateModal();
+          }
+          return;
+        case "update-close":
+          closeUpdateModal();
+          return;
+        case "update-ignore":
+          void ignoreCurrentUpdate();
+          return;
+        case "update-apply":
+          void applyAvailableUpdate();
+          return;
+        case "update-reload":
+          window.location.reload();
+          return;
+        case "update-open-github": {
+          const url = availableUpdate?.releaseUrl || availableUpdate?.repoUrl;
+          if (url) {
+            if (IS_STANDALONE) {
+              window.open(url, "_blank", "noopener,noreferrer");
+            } else if (canOpenLinks) {
+              void app.openLink({ url });
+            } else {
+              void copyText(url, "GitHub 链接已复制");
+            }
+          }
+          return;
+        }
         case "wb-activate-tab": {
           const tid = actionEl.dataset.tabId;
           if (tid) activateWorkbenchTab(tid);
@@ -8097,12 +8379,16 @@ function bindEvents(): void {
     if (fileInfoModalState && target && target.id === "ft-info-modal") {
       closeFileInfoModal();
     }
+    if (updateModalOpen && !updateApplying && target && target.id === "ft-update-modal") {
+      closeUpdateModal();
+    }
   });
 
   document.addEventListener("keydown", (ev) => {
     if (ev.key === "Escape") {
       if (ctxMenuState) closeContextMenu();
       if (fileInfoModalState) closeFileInfoModal();
+      if (updateModalOpen && !updateApplying) closeUpdateModal();
     }
   });
 

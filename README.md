@@ -63,6 +63,9 @@ Switch interface languages instantly from the top bar (`🌐`), browse past Clau
 - **Multi-Workspace Bar & Standalone Desktop Window**
   - Open multiple independent File Tree workspaces (`+`) in the top bar.
   - **Pop Out & Dock Back**: detach any workspace tab into a dedicated frameless desktop window (backed by a token-authenticated `127.0.0.1` bridge) with no duplicate left behind, and seamlessly dock it back into Antigravity.
+- **Built-in GitHub Update Checker & 1-Click Updater**
+  - Automatically checks GitHub Releases and `main` branch updates on startup (throttled every 4 hours, or manually via the top-bar `⬆` button).
+  - Displays **What's New** feature highlights / release notes, supports **One-Click Download & Update** (both `git clone` fast-forward pull and ZIP/tarball installs), and lets users **Ignore This Update** (automatically notifying again on the next newer release).
 
 ---
 
