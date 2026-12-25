@@ -302,9 +302,26 @@ interface DockPadState {
   y: number;
 }
 
+type ArchiveFormat = "zip" | "tar.gz" | "tar.bz2" | "tar.xz" | "tar" | "7z" | "gz";
+
+interface ArchiveModalState {
+  kind: "compress" | "extract";
+  sourcePath: string;
+  sourceName: string;
+  isDir: boolean;
+  parentDir: string;
+  format: ArchiveFormat;
+  outputName: string;
+  outputDir: string;
+  destDir: string;
+  submitting: boolean;
+  error?: string;
+}
+
 let ctxMenuState: ContextMenuState | null = null;
 let fileInfoModalState: FileInfoModalState | null = null;
 let renameModalState: RenameModalState | null = null;
+let archiveModalState: ArchiveModalState | null = null;
 let dockPadState: DockPadState | null = null;
 let lastScrolledPrimaryTabId: string | null = null;
 let lastScrolledSecondaryTabId: string | null = null;
@@ -4086,6 +4103,7 @@ function mountShell(): void {
     <div id="ft-dock-pad" class="ft-dock-pad" role="menu"></div>
     <div id="ft-info-modal" class="ft-info-backdrop" role="dialog" aria-modal="true"></div>
     <div id="ft-rename-modal" class="ft-info-backdrop" role="dialog" aria-modal="true"></div>
+    <div id="ft-archive-modal" class="ft-info-backdrop" role="dialog" aria-modal="true"></div>
     <div id="ft-update-modal" class="ft-info-backdrop" role="dialog" aria-modal="true"></div>
     <input id="ft-agent-file-input" type="file" multiple style="display:none" />
   `;
@@ -6507,6 +6525,39 @@ function closeContextMenu(): void {
   }
 }
 
+function isArchiveFilename(name: string): boolean {
+  const lower = name.toLowerCase();
+  return [
+    ".zip",
+    ".tar.gz",
+    ".tgz",
+    ".tar.bz2",
+    ".tbz2",
+    ".tar.xz",
+    ".txz",
+    ".tar.zst",
+    ".tzst",
+    ".tar",
+    ".gz",
+    ".bz2",
+    ".xz",
+    ".7z",
+    ".rar",
+  ].some((ext) => lower.endsWith(ext));
+}
+
+function stripArchiveExtension(name: string): string {
+  const lower = name.toLowerCase();
+  const compound = [".tar.gz", ".tar.bz2", ".tar.xz", ".tar.zst"];
+  for (const ext of compound) {
+    if (lower.endsWith(ext) && name.length > ext.length) {
+      return name.slice(0, -ext.length);
+    }
+  }
+  const dot = name.lastIndexOf(".");
+  return dot > 0 ? name.slice(0, dot) : `${name}_extracted`;
+}
+
 function openContextMenu(st: ContextMenuState): void {
   ctxMenuState = st;
   const menu = document.getElementById("ft-ctx-menu");
@@ -6514,10 +6565,21 @@ function openContextMenu(st: ContextMenuState): void {
 
   const isOpenFile = !st.isDir && openTabs.some((t) => t.kind === "file" && t.path === st.path);
   const hasRelPath = Boolean(rootPath && st.path.startsWith(rootPath.replace(/\/+$/, "") + "/"));
+  const canExtract = !st.isDir && isArchiveFilename(st.name);
   menu.innerHTML = `
     <button class="ft-ctx-item" data-action="ctx-rename"><span>✏️</span><span>${escapeHtml(
       tr("ctxRename")
     )}</span></button>
+    <button class="ft-ctx-item" data-action="ctx-compress"><span>📦</span><span>${escapeHtml(
+      tr("ctxCompress")
+    )}</span></button>
+    ${
+      canExtract
+        ? `<button class="ft-ctx-item" data-action="ctx-extract"><span>📂</span><span>${escapeHtml(
+            tr("ctxExtract")
+          )}</span></button>`
+        : ""
+    }
     <div class="ft-ctx-sep"></div>
     <button class="ft-ctx-item" data-action="ctx-copy-name"><span>📄</span><span>${escapeHtml(
       tr("ctxCopyName")
@@ -6578,6 +6640,304 @@ function closeRenameModal(): void {
   if (modal) {
     modal.classList.remove("open");
     modal.innerHTML = "";
+  }
+}
+
+function closeArchiveModal(): void {
+  archiveModalState = null;
+  const modal = document.getElementById("ft-archive-modal");
+  if (modal) {
+    modal.classList.remove("open");
+    modal.innerHTML = "";
+  }
+}
+
+function renderArchiveModal(): void {
+  const modal = document.getElementById("ft-archive-modal");
+  if (!modal) return;
+  if (!archiveModalState) {
+    modal.classList.remove("open");
+    modal.innerHTML = "";
+    return;
+  }
+
+  const st = archiveModalState;
+  if (st.kind === "compress") {
+    const formats: ArchiveFormat[] = st.isDir
+      ? ["zip", "tar.gz", "tar.xz", "tar.bz2", "tar", "7z"]
+      : ["zip", "tar.gz", "tar.xz", "tar.bz2", "tar", "gz", "7z"];
+    modal.innerHTML = `
+      <div class="ft-info-card" style="width:min(450px, 100%)">
+        <div class="ft-info-head">
+          <div class="ft-info-head-title">
+            <span>📦</span>
+            <span>${escapeHtml(tr("archiveCompressTitle"))}</span>
+            <span style="color:var(--fg-3)">·</span>
+            <span class="ft-info-head-name" title="${escapeHtml(st.sourceName)}">${escapeHtml(
+              st.sourceName
+            )}</span>
+          </div>
+          <button class="icon-btn" data-action="close-archive-modal" ${
+            st.submitting ? "disabled" : ""
+          }>${ICONS.close}</button>
+        </div>
+        <div class="ft-info-body">
+          <div class="ft-archive-field">
+            <span class="ft-archive-label">${escapeHtml(tr("archiveFormat"))}</span>
+            <div class="ft-archive-pills">
+              ${formats
+                .map(
+                  (f) =>
+                    `<button class="ft-archive-pill ${st.format === f ? "active" : ""}" data-action="archive-set-fmt" data-fmt="${f}" ${
+                      st.submitting ? "disabled" : ""
+                    }>.${f}</button>`
+                )
+                .join("")}
+            </div>
+          </div>
+          <div class="ft-archive-field">
+            <label class="ft-archive-label" for="ft-archive-out-name">${escapeHtml(
+              tr("archiveOutName")
+            )}</label>
+            <input id="ft-archive-out-name" class="text-input" value="${escapeHtml(
+              st.outputName
+            )}" ${st.submitting ? "disabled" : ""} />
+          </div>
+          <div class="ft-archive-field">
+            <label class="ft-archive-label" for="ft-archive-out-dir">${escapeHtml(
+              tr("archiveOutDir")
+            )}</label>
+            <input id="ft-archive-out-dir" class="text-input" value="${escapeHtml(
+              st.outputDir
+            )}" ${st.submitting ? "disabled" : ""} />
+          </div>
+          ${
+            st.submitting
+              ? `<div class="banner info" style="display:flex;align-items:center;gap:8px"><span class="spinner" style="width:12px;height:12px"></span><span>${escapeHtml(
+                  tr("archiveCompressing")
+                )}</span></div>`
+              : ""
+          }
+          ${st.error ? `<div class="banner error">${escapeHtml(st.error)}</div>` : ""}
+        </div>
+        <div class="ft-info-foot">
+          <button class="btn btn-xs" data-action="close-archive-modal" ${
+            st.submitting ? "disabled" : ""
+          }>${escapeHtml(tr("renameCancel"))}</button>
+          <button class="btn btn-xs btn-primary" data-action="submit-archive" ${
+            st.submitting ? "disabled" : ""
+          }>${st.submitting ? "…" : `📦 ${escapeHtml(tr("archiveCompressBtn"))}`}</button>
+        </div>
+      </div>
+    `;
+    modal.classList.add("open");
+    const inp = document.getElementById("ft-archive-out-name") as HTMLInputElement | null;
+    if (inp && !st.submitting) inp.focus();
+    return;
+  }
+
+  // Extract mode
+  const stem = stripArchiveExtension(st.sourceName);
+  const subPath = `${st.parentDir.replace(/\/+$/, "")}/${stem}`;
+  const isCurrent = st.destDir.replace(/\/+$/, "") === st.parentDir.replace(/\/+$/, "");
+  const isSub = st.destDir.replace(/\/+$/, "") === subPath;
+
+  modal.innerHTML = `
+    <div class="ft-info-card" style="width:min(460px, 100%)">
+      <div class="ft-info-head">
+        <div class="ft-info-head-title">
+          <span>📂</span>
+          <span>${escapeHtml(tr("archiveExtractTitle"))}</span>
+          <span style="color:var(--fg-3)">·</span>
+          <span class="ft-info-head-name" title="${escapeHtml(st.sourceName)}">${escapeHtml(
+            st.sourceName
+          )}</span>
+        </div>
+        <button class="icon-btn" data-action="close-archive-modal" ${
+          st.submitting ? "disabled" : ""
+        }>${ICONS.close}</button>
+      </div>
+      <div class="ft-info-body">
+        <div class="ft-archive-field">
+          <label class="ft-archive-label" for="ft-archive-dest-dir">${escapeHtml(
+            tr("archiveDestDir")
+          )}</label>
+          <input id="ft-archive-dest-dir" class="text-input" value="${escapeHtml(st.destDir)}" ${
+            st.submitting ? "disabled" : ""
+          } />
+        </div>
+        <div class="ft-archive-pills">
+          <button class="ft-archive-pill ${isCurrent ? "active" : ""}" data-action="archive-set-dest" data-dest="${escapeHtml(
+            st.parentDir
+          )}" ${st.submitting ? "disabled" : ""}>${escapeHtml(tr("archiveDestCurrent"))}</button>
+          <button class="ft-archive-pill ${isSub ? "active" : ""}" data-action="archive-set-dest" data-dest="${escapeHtml(
+            subPath
+          )}" ${st.submitting ? "disabled" : ""}>${escapeHtml(
+            tr("archiveDestSubfolder")
+          )} (${escapeHtml(stem)}/)</button>
+        </div>
+        ${
+          st.submitting
+            ? `<div class="banner info" style="display:flex;align-items:center;gap:8px"><span class="spinner" style="width:12px;height:12px"></span><span>${escapeHtml(
+                tr("archiveExtracting")
+              )}</span></div>`
+            : ""
+        }
+        ${st.error ? `<div class="banner error">${escapeHtml(st.error)}</div>` : ""}
+      </div>
+      <div class="ft-info-foot">
+        <button class="btn btn-xs" data-action="close-archive-modal" ${
+          st.submitting ? "disabled" : ""
+        }>${escapeHtml(tr("renameCancel"))}</button>
+        <button class="btn btn-xs btn-primary" data-action="submit-archive" ${
+          st.submitting ? "disabled" : ""
+        }>${st.submitting ? "…" : `📂 ${escapeHtml(tr("archiveExtractBtn"))}`}</button>
+      </div>
+    </div>
+  `;
+  modal.classList.add("open");
+  const inp = document.getElementById("ft-archive-dest-dir") as HTMLInputElement | null;
+  if (inp && !st.submitting) inp.focus();
+}
+
+function openCompressModal(sourcePath: string, sourceName: string, isDir: boolean): void {
+  const parentDir = sourcePath.slice(0, Math.max(1, sourcePath.lastIndexOf("/"))) || rootPath;
+  const defaultFmt: ArchiveFormat = "zip";
+  archiveModalState = {
+    kind: "compress",
+    sourcePath,
+    sourceName,
+    isDir,
+    parentDir,
+    format: defaultFmt,
+    outputName: `${sourceName}.${defaultFmt}`,
+    outputDir: parentDir,
+    destDir: parentDir,
+    submitting: false,
+  };
+  renderArchiveModal();
+}
+
+function openExtractModal(archivePath: string, archiveName: string): void {
+  const parentDir = archivePath.slice(0, Math.max(1, archivePath.lastIndexOf("/"))) || rootPath;
+  archiveModalState = {
+    kind: "extract",
+    sourcePath: archivePath,
+    sourceName: archiveName,
+    isDir: false,
+    parentDir,
+    format: "zip",
+    outputName: "",
+    outputDir: parentDir,
+    destDir: parentDir,
+    submitting: false,
+  };
+  renderArchiveModal();
+}
+
+async function refreshTreeDirsIfLoaded(dirs: string[]): Promise<void> {
+  const unique = Array.from(new Set(dirs.map((d) => d.replace(/\/+$/, "") || "/")));
+  let changed = false;
+  for (const d of unique) {
+    if (!childrenMap.has(d)) continue;
+    try {
+      const listRes = await callTool<ListDirResult>("ft_list_dir", {
+        mode,
+        path: d,
+        showHidden: persisted.showHidden,
+        ...(mode === "remote" && activeRemote ? { remote: activeRemote } : {}),
+      });
+      childrenMap.set(d, listRes.entries || []);
+      if (d === rootPath) {
+        totalRootCount = listRes.totalCount;
+        rootTruncated = listRes.truncated;
+      }
+      changed = true;
+    } catch {
+      // ignore
+    }
+  }
+  if (changed) {
+    renderTree();
+    renderTreeHeaderAndFooter();
+  }
+}
+
+async function submitArchiveModal(): Promise<void> {
+  if (!archiveModalState || archiveModalState.submitting) return;
+  const st = archiveModalState;
+
+  if (st.kind === "compress") {
+    const nameInp = document.getElementById("ft-archive-out-name") as HTMLInputElement | null;
+    const dirInp = document.getElementById("ft-archive-out-dir") as HTMLInputElement | null;
+    const outputName = (nameInp?.value || st.outputName).trim();
+    const outputDir = (dirInp?.value || st.outputDir).trim() || st.parentDir;
+    if (!outputName) {
+      st.error = "请输入压缩包文件名";
+      renderArchiveModal();
+      return;
+    }
+    st.outputName = outputName;
+    st.outputDir = outputDir;
+    st.submitting = true;
+    st.error = undefined;
+    renderArchiveModal();
+    try {
+      const res = await callTool<{
+        ok: boolean;
+        outputPath: string;
+        name: string;
+        size: number;
+      }>("ft_compress_path", {
+        mode,
+        sourcePath: st.sourcePath,
+        format: st.format,
+        outputDir,
+        outputName,
+        ...(mode === "remote" && activeRemote ? { remote: activeRemote } : {}),
+      });
+      closeArchiveModal();
+      await refreshTreeDirsIfLoaded([outputDir, st.parentDir]);
+      showToast(tr("archiveCompressDone", { name: res.name, size: formatSize(res.size) }));
+    } catch (err) {
+      if (archiveModalState) {
+        archiveModalState.submitting = false;
+        archiveModalState.error = err instanceof Error ? err.message : String(err);
+        renderArchiveModal();
+      }
+    }
+    return;
+  }
+
+  // Extract
+  const destInp = document.getElementById("ft-archive-dest-dir") as HTMLInputElement | null;
+  const destDir = (destInp?.value || st.destDir).trim() || st.parentDir;
+  st.destDir = destDir;
+  st.submitting = true;
+  st.error = undefined;
+  renderArchiveModal();
+  try {
+    const res = await callTool<{
+      ok: boolean;
+      destDir: string;
+      archiveName: string;
+      extractedCount?: number;
+    }>("ft_extract_archive", {
+      mode,
+      archivePath: st.sourcePath,
+      destDir,
+      ...(mode === "remote" && activeRemote ? { remote: activeRemote } : {}),
+    });
+    const destParent = res.destDir.slice(0, Math.max(1, res.destDir.lastIndexOf("/"))) || rootPath;
+    closeArchiveModal();
+    await refreshTreeDirsIfLoaded([res.destDir, destParent, st.parentDir]);
+    showToast(tr("archiveExtractDone", { dir: res.destDir }));
+  } catch (err) {
+    if (archiveModalState) {
+      archiveModalState.submitting = false;
+      archiveModalState.error = err instanceof Error ? err.message : String(err);
+      renderArchiveModal();
+    }
   }
 }
 
@@ -7473,6 +7833,49 @@ function bindEvents(): void {
           if (st) openRenameModal(st.path, st.name, st.isDir);
           return;
         }
+        case "ctx-compress": {
+          const st = ctxMenuState;
+          closeContextMenu();
+          if (st) openCompressModal(st.path, st.name, st.isDir);
+          return;
+        }
+        case "ctx-extract": {
+          const st = ctxMenuState;
+          closeContextMenu();
+          if (st && !st.isDir) openExtractModal(st.path, st.name);
+          return;
+        }
+        case "close-archive-modal":
+          if (!archiveModalState?.submitting) closeArchiveModal();
+          return;
+        case "archive-set-fmt": {
+          const fmt = actionEl.dataset.fmt as ArchiveFormat | undefined;
+          if (archiveModalState && fmt && !archiveModalState.submitting) {
+            const nameInp = document.getElementById("ft-archive-out-name") as HTMLInputElement | null;
+            const dirInp = document.getElementById("ft-archive-out-dir") as HTMLInputElement | null;
+            const curName = (nameInp?.value || archiveModalState.outputName).trim();
+            const oldExt = `.${archiveModalState.format}`;
+            const base = curName.toLowerCase().endsWith(oldExt)
+              ? curName.slice(0, -oldExt.length)
+              : archiveModalState.sourceName;
+            archiveModalState.format = fmt;
+            archiveModalState.outputName = `${base}.${fmt}`;
+            if (dirInp) archiveModalState.outputDir = dirInp.value;
+            renderArchiveModal();
+          }
+          return;
+        }
+        case "archive-set-dest": {
+          const dest = actionEl.dataset.dest;
+          if (archiveModalState && dest && !archiveModalState.submitting) {
+            archiveModalState.destDir = dest;
+            renderArchiveModal();
+          }
+          return;
+        }
+        case "submit-archive":
+          void submitArchiveModal();
+          return;
         case "close-rename-modal":
           closeRenameModal();
           return;
@@ -8773,6 +9176,9 @@ function bindEvents(): void {
     if (renameModalState && !renameModalState.submitting && target && target.id === "ft-rename-modal") {
       closeRenameModal();
     }
+    if (archiveModalState && !archiveModalState.submitting && target && target.id === "ft-archive-modal") {
+      closeArchiveModal();
+    }
     if (updateModalOpen && !updateApplying && target && target.id === "ft-update-modal") {
       closeUpdateModal();
     }
@@ -8787,11 +9193,25 @@ function bindEvents(): void {
         return;
       }
     }
+    if (ev.key === "Enter" && archiveModalState && !archiveModalState.submitting) {
+      const active = document.activeElement as HTMLElement | null;
+      if (
+        active &&
+        (active.id === "ft-archive-out-name" ||
+          active.id === "ft-archive-out-dir" ||
+          active.id === "ft-archive-dest-dir")
+      ) {
+        ev.preventDefault();
+        void submitArchiveModal();
+        return;
+      }
+    }
     if (ev.key === "Escape") {
       if (ctxMenuState) closeContextMenu();
       if (dockPadState) closeDockPad();
       if (fileInfoModalState) closeFileInfoModal();
       if (renameModalState && !renameModalState.submitting) closeRenameModal();
+      if (archiveModalState && !archiveModalState.submitting) closeArchiveModal();
       if (updateModalOpen && !updateApplying) closeUpdateModal();
     }
   });

@@ -80,6 +80,12 @@ import {
 } from "./terminal.js";
 import { loadState, saveState } from "./state.js";
 import { applyGithubUpdate, checkForGithubUpdate } from "./updater.js";
+import {
+  compressLocalPath,
+  compressRemotePath,
+  extractLocalArchive,
+  extractRemoteArchive,
+} from "./archive.js";
 import type { AppInitPayload, ListDirResult, RemoteTarget } from "./types.js";
 
 const APP_URI = "ui://file-tree/app.html";
@@ -527,6 +533,88 @@ registerAppTool(
           : (() => {
               if (!remote?.host) throw new Error("Remote SSH host is required");
               return renameRemotePath(remote, targetPath, newName);
+            })();
+      return appJsonResult(await result);
+    } catch (err) {
+      return {
+        isError: true,
+        content: [
+          {
+            type: "text",
+            text: err instanceof Error ? err.message : String(err),
+          },
+        ],
+      };
+    }
+  }
+);
+
+const compressPathSchema = z.object({
+  mode: z.enum(["local", "remote"]),
+  sourcePath: z.string().min(1),
+  format: z.enum(["zip", "tar.gz", "tar.bz2", "tar.xz", "tar", "7z", "gz"]),
+  outputDir: z.string().optional(),
+  outputName: z.string().min(1).max(255),
+  remote: remoteTargetSchema.optional(),
+});
+
+registerAppTool(
+  server,
+  "ft_compress_path",
+  {
+    title: "Compress file or directory",
+    description: "Compress a local or remote file/folder into zip, tar.gz, tar.bz2, tar.xz, tar, 7z, or gz.",
+    inputSchema: compressPathSchema,
+    _meta: APP_ONLY_META,
+  },
+  async ({ mode, sourcePath, format, outputDir, outputName, remote }: z.infer<typeof compressPathSchema>) => {
+    try {
+      const result =
+        mode === "local"
+          ? await compressLocalPath({ sourcePath, format, outputDir, outputName })
+          : (() => {
+              if (!remote?.host) throw new Error("Remote SSH host is required");
+              return compressRemotePath(remote, { sourcePath, format, outputDir, outputName });
+            })();
+      return appJsonResult(await result);
+    } catch (err) {
+      return {
+        isError: true,
+        content: [
+          {
+            type: "text",
+            text: err instanceof Error ? err.message : String(err),
+          },
+        ],
+      };
+    }
+  }
+);
+
+const extractArchiveSchema = z.object({
+  mode: z.enum(["local", "remote"]),
+  archivePath: z.string().min(1),
+  destDir: z.string().optional(),
+  remote: remoteTargetSchema.optional(),
+});
+
+registerAppTool(
+  server,
+  "ft_extract_archive",
+  {
+    title: "Extract archive file",
+    description: "Extract zip, tar.gz/tgz, tar.bz2, tar.xz, tar.zst, tar, gz, bz2, xz, 7z, or rar to current or custom folder.",
+    inputSchema: extractArchiveSchema,
+    _meta: APP_ONLY_META,
+  },
+  async ({ mode, archivePath, destDir, remote }: z.infer<typeof extractArchiveSchema>) => {
+    try {
+      const result =
+        mode === "local"
+          ? await extractLocalArchive({ archivePath, destDir })
+          : (() => {
+              if (!remote?.host) throw new Error("Remote SSH host is required");
+              return extractRemoteArchive(remote, { archivePath, destDir });
             })();
       return appJsonResult(await result);
     } catch (err) {

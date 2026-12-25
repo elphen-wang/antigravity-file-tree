@@ -3262,8 +3262,8 @@ var require_utils = __commonJS({
       }
       return ind;
     }
-    function removeDotSegments(path11) {
-      let input2 = path11;
+    function removeDotSegments(path12) {
+      let input2 = path12;
       const output2 = [];
       let nextSlash = -1;
       let len = 0;
@@ -3337,11 +3337,11 @@ var require_utils = __commonJS({
       }
       return output2.join("");
     }
-    function removeDotSegmentsRelative(path11) {
-      if (path11 === "" || path11[0] === "/") {
-        return removeDotSegments(path11);
+    function removeDotSegmentsRelative(path12) {
+      if (path12 === "" || path12[0] === "/") {
+        return removeDotSegments(path12);
       }
-      const segments = path11.split("/");
+      const segments = path12.split("/");
       const last = segments.length - 1;
       const output2 = [];
       let trailingDirectory = false;
@@ -3704,8 +3704,8 @@ var require_schemes = __commonJS({
       }
       if (wsComponent.resourceName) {
         const queryIndex = wsComponent.resourceName.indexOf("?");
-        const path11 = queryIndex === -1 ? wsComponent.resourceName : wsComponent.resourceName.slice(0, queryIndex);
-        wsComponent.path = path11 && path11 !== "/" ? path11 : void 0;
+        const path12 = queryIndex === -1 ? wsComponent.resourceName : wsComponent.resourceName.slice(0, queryIndex);
+        wsComponent.path = path12 && path12 !== "/" ? path12 : void 0;
         wsComponent.query = queryIndex === -1 ? void 0 : wsComponent.resourceName.slice(queryIndex + 1);
         wsComponent.resourceName = void 0;
       }
@@ -7257,9 +7257,9 @@ var require_dist = __commonJS({
 
 // src/server.ts
 import * as fs7 from "node:fs/promises";
-import * as path10 from "node:path";
+import * as path11 from "node:path";
 import * as os10 from "node:os";
-import { execFile as execFile6 } from "node:child_process";
+import { execFile as execFile7 } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { gunzipSync } from "node:zlib";
 
@@ -7637,8 +7637,8 @@ function getErrorMap() {
 
 // node_modules/zod/v3/helpers/parseUtil.js
 var makeIssue = (params) => {
-  const { data, path: path11, errorMaps, issueData } = params;
-  const fullPath = [...path11, ...issueData.path || []];
+  const { data, path: path12, errorMaps, issueData } = params;
+  const fullPath = [...path12, ...issueData.path || []];
   const fullIssue = {
     ...issueData,
     path: fullPath
@@ -7753,11 +7753,11 @@ var errorUtil;
 
 // node_modules/zod/v3/types.js
 var ParseInputLazyPath = class {
-  constructor(parent, value, path11, key) {
+  constructor(parent, value, path12, key) {
     this._cachedPath = [];
     this.parent = parent;
     this.data = value;
-    this._path = path11;
+    this._path = path12;
     this._key = key;
   }
   get path() {
@@ -11712,10 +11712,10 @@ function mergeDefs(...defs) {
 function cloneDef(schema) {
   return mergeDefs(schema._zod.def);
 }
-function getElementAtPath(obj, path11) {
-  if (!path11)
+function getElementAtPath(obj, path12) {
+  if (!path12)
     return obj;
-  return path11.reduce((acc, key) => acc?.[key], obj);
+  return path12.reduce((acc, key) => acc?.[key], obj);
 }
 function promiseAllObject(promisesObj) {
   const keys = Object.keys(promisesObj);
@@ -12055,11 +12055,11 @@ function explicitlyAborted(x, startIndex = 0) {
   }
   return false;
 }
-function prefixIssues(path11, issues) {
+function prefixIssues(path12, issues) {
   return issues.map((iss) => {
     var _a3;
     (_a3 = iss).path ?? (_a3.path = []);
-    iss.path.unshift(path11);
+    iss.path.unshift(path12);
     return iss;
   });
 }
@@ -12521,16 +12521,16 @@ function flattenError(error62, mapper = (issue2) => issue2.message) {
 }
 function formatError(error62, mapper = (issue2) => issue2.message) {
   const fieldErrors = { _errors: [] };
-  const processError = (error63, path11 = []) => {
+  const processError = (error63, path12 = []) => {
     for (const issue2 of error63.issues) {
       if (issue2.code === "invalid_union" && issue2.errors.length) {
-        issue2.errors.map((issues) => processError({ issues }, [...path11, ...issue2.path]));
+        issue2.errors.map((issues) => processError({ issues }, [...path12, ...issue2.path]));
       } else if (issue2.code === "invalid_key") {
-        processError({ issues: issue2.issues }, [...path11, ...issue2.path]);
+        processError({ issues: issue2.issues }, [...path12, ...issue2.path]);
       } else if (issue2.code === "invalid_element") {
-        processError({ issues: issue2.issues }, [...path11, ...issue2.path]);
+        processError({ issues: issue2.issues }, [...path12, ...issue2.path]);
       } else {
-        const fullpath = [...path11, ...issue2.path];
+        const fullpath = [...path12, ...issue2.path];
         if (fullpath.length === 0) {
           fieldErrors._errors.push(mapper(issue2));
         } else {
@@ -12569,17 +12569,17 @@ function formatError(error62, mapper = (issue2) => issue2.message) {
 }
 function treeifyError(error62, mapper = (issue2) => issue2.message) {
   const result = { errors: [] };
-  const processError = (error63, path11 = []) => {
+  const processError = (error63, path12 = []) => {
     var _a3;
     for (const issue2 of error63.issues) {
       if (issue2.code === "invalid_union" && issue2.errors.length) {
-        issue2.errors.map((issues) => processError({ issues }, [...path11, ...issue2.path]));
+        issue2.errors.map((issues) => processError({ issues }, [...path12, ...issue2.path]));
       } else if (issue2.code === "invalid_key") {
-        processError({ issues: issue2.issues }, [...path11, ...issue2.path]);
+        processError({ issues: issue2.issues }, [...path12, ...issue2.path]);
       } else if (issue2.code === "invalid_element") {
-        processError({ issues: issue2.issues }, [...path11, ...issue2.path]);
+        processError({ issues: issue2.issues }, [...path12, ...issue2.path]);
       } else {
-        const fullpath = [...path11, ...issue2.path];
+        const fullpath = [...path12, ...issue2.path];
         if (fullpath.length === 0) {
           result.errors.push(mapper(issue2));
           continue;
@@ -12618,8 +12618,8 @@ function treeifyError(error62, mapper = (issue2) => issue2.message) {
 }
 function toDotPath(_path) {
   const segs = [];
-  const path11 = _path.map((seg) => typeof seg === "object" ? seg.key : seg);
-  for (const seg of path11) {
+  const path12 = _path.map((seg) => typeof seg === "object" ? seg.key : seg);
+  for (const seg of path12) {
     if (typeof seg === "number")
       segs.push(`[${seg}]`);
     else if (typeof seg === "symbol")
@@ -28170,11 +28170,11 @@ function normalizeObjectSchema(schema) {
   }
   return void 0;
 }
-function getDotPath(path11) {
-  if (path11.length === 0) {
+function getDotPath(path12) {
+  if (path12.length === 0) {
     return "object root";
   }
-  return path11.reduce((acc, seg, index) => {
+  return path12.reduce((acc, seg, index) => {
     if (index === 0) {
       return String(seg);
     }
@@ -30401,13 +30401,13 @@ function resolveRef(ref, ctx) {
   if (!ref.startsWith("#")) {
     throw new Error("External $ref is not supported, only local refs (#/...) are allowed");
   }
-  const path11 = ref.slice(1).split("/").filter(Boolean);
-  if (path11.length === 0) {
+  const path12 = ref.slice(1).split("/").filter(Boolean);
+  if (path12.length === 0) {
     return ctx.rootSchema;
   }
   const defsKey = ctx.version === "draft-2020-12" ? "$defs" : "definitions";
-  if (path11[0] === defsKey) {
-    const key = path11[1] === void 0 ? void 0 : decodeJSONPointerSegment(path11[1]);
+  if (path12[0] === defsKey) {
+    const key = path12[1] === void 0 ? void 0 : decodeJSONPointerSegment(path12[1]);
     if (!key || !ctx.defs[key]) {
       throw new Error(`Reference not found: ${ref}`);
     }
@@ -41948,10 +41948,252 @@ function scheduleHotMcpRefresh() {
   }, 700);
 }
 
+// src/archive.ts
+import { execFile as execFile6 } from "node:child_process";
+import * as path10 from "node:path";
+import { promisify as promisify2 } from "node:util";
+var execFileAsync2 = promisify2(execFile6);
+var ARCHIVE_COMPRESS_PY = [
+  "import gzip, json, os, shutil, subprocess, sys, tarfile, zipfile",
+  "",
+  "src = os.path.abspath(os.path.expanduser(sys.argv[1]))",
+  "fmt = sys.argv[2].strip().lower()",
+  "out_dir = os.path.abspath(os.path.expanduser(sys.argv[3]))",
+  "out_name = sys.argv[4].strip()",
+  "",
+  "if not os.path.exists(src):",
+  '    sys.stderr.write("Source path does not exist: " + src + "\\n")',
+  "    sys.exit(2)",
+  'if not out_name or out_name in (".", "..") or "/" in out_name or "\\\\" in out_name or "\\x00" in out_name:',
+  '    sys.stderr.write("Invalid archive filename\\n")',
+  "    sys.exit(2)",
+  "",
+  "os.makedirs(out_dir, exist_ok=True)",
+  "out_path = os.path.join(out_dir, out_name)",
+  "if os.path.lexists(out_path):",
+  '    sys.stderr.write("Target archive already exists: " + out_name + "\\n")',
+  "    sys.exit(3)",
+  "",
+  "is_dir = os.path.isdir(src)",
+  "base_name = os.path.basename(src)",
+  "src_parent = os.path.dirname(src)",
+  "",
+  'if fmt == "gz":',
+  "    if is_dir:",
+  '        sys.stderr.write(".gz only supports single files; use .tar.gz for folders\\n")',
+  "        sys.exit(2)",
+  '    with open(src, "rb") as fin, gzip.open(out_path, "wb", compresslevel=6) as fout:',
+  "        shutil.copyfileobj(fin, fout, 1024 * 1024)",
+  'elif fmt == "zip":',
+  "    with zipfile.ZipFile(out_path, 'w', compression=zipfile.ZIP_DEFLATED, compresslevel=6) as zf:",
+  "        if is_dir:",
+  "            for root, dirs, files in os.walk(src):",
+  "                rel_root = os.path.relpath(root, src_parent)",
+  "                if not dirs and not files:",
+  '                    zf.writestr(rel_root.rstrip("/") + "/", b"")',
+  "                for fn in files:",
+  "                    fp = os.path.join(root, fn)",
+  "                    if os.path.abspath(fp) == os.path.abspath(out_path):",
+  "                        continue",
+  "                    if os.path.islink(fp):",
+  "                        continue",
+  "                    arcname = os.path.relpath(fp, src_parent)",
+  "                    zf.write(fp, arcname)",
+  "        else:",
+  "            zf.write(src, base_name)",
+  'elif fmt in ("tar", "tar.gz", "tar.bz2", "tar.xz"):',
+  '    mode_map = {"tar": "w", "tar.gz": "w:gz", "tar.bz2": "w:bz2", "tar.xz": "w:xz"}',
+  "    out_abs = os.path.abspath(out_path)",
+  "    def _filter(ti):",
+  "        return ti",
+  "    with tarfile.open(out_path, mode_map[fmt]) as tf:",
+  "        if is_dir:",
+  "            def _add_dir(cur_path, arc_prefix):",
+  "                tf.add(cur_path, arcname=arc_prefix, recursive=False)",
+  "                for entry in sorted(os.listdir(cur_path)):",
+  "                    full = os.path.join(cur_path, entry)",
+  "                    if os.path.abspath(full) == out_abs:",
+  "                        continue",
+  "                    child_arc = arc_prefix + '/' + entry",
+  "                    if os.path.isdir(full) and not os.path.islink(full):",
+  "                        _add_dir(full, child_arc)",
+  "                    else:",
+  "                        tf.add(full, arcname=child_arc, recursive=False)",
+  "            _add_dir(src, base_name)",
+  "        else:",
+  "            tf.add(src, arcname=base_name, recursive=False)",
+  'elif fmt == "7z":',
+  '    bin7z = shutil.which("7z") or shutil.which("7zz") or shutil.which("7za")',
+  "    if not bin7z:",
+  '        sys.stderr.write("7z CLI not found (install p7zip / sevenzip or choose .zip / .tar.gz / .tar.xz)\\n")',
+  "        sys.exit(2)",
+  '    proc = subprocess.run([bin7z, "a", "-y", out_path, base_name], cwd=src_parent, capture_output=True, text=True)',
+  "    if proc.returncode != 0:",
+  '        sys.stderr.write((proc.stderr or proc.stdout or "7z failed") + "\\n")',
+  "        sys.exit(proc.returncode)",
+  "else:",
+  '    sys.stderr.write("Unsupported format: " + fmt + "\\n")',
+  "    sys.exit(2)",
+  "",
+  "st = os.stat(out_path)",
+  'print(json.dumps({"ok": True, "outputPath": out_path, "name": out_name, "size": st.st_size, "format": fmt}))'
+].join("\n");
+var ARCHIVE_EXTRACT_PY = [
+  "import bz2, gzip, json, lzma, os, shutil, subprocess, sys, tarfile, zipfile",
+  "",
+  "archive = os.path.abspath(os.path.expanduser(sys.argv[1]))",
+  "dest = os.path.abspath(os.path.expanduser(sys.argv[2]))",
+  "",
+  "if not os.path.isfile(archive):",
+  '    sys.stderr.write("Archive file not found: " + archive + "\\n")',
+  "    sys.exit(2)",
+  "",
+  "os.makedirs(dest, exist_ok=True)",
+  "dest_real = os.path.realpath(dest)",
+  "name = os.path.basename(archive)",
+  "lower = name.lower()",
+  "count = 0",
+  "",
+  "def safe_join(base_real, member_name):",
+  '    rel = member_name.lstrip("/")',
+  "    target = os.path.realpath(os.path.join(base_real, rel))",
+  "    if target != base_real and not target.startswith(base_real + os.sep):",
+  '        raise ValueError("Blocked unsafe archive path: " + member_name)',
+  "    return target",
+  "",
+  'if lower.endswith(".zip"):',
+  "    with zipfile.ZipFile(archive, 'r') as zf:",
+  "        for info in zf.infolist():",
+  "            target = safe_join(dest_real, info.filename)",
+  "            if info.is_dir():",
+  "                os.makedirs(target, exist_ok=True)",
+  "            else:",
+  "                os.makedirs(os.path.dirname(target), exist_ok=True)",
+  '                with zf.open(info, "r") as src_f, open(target, "wb") as dst_f:',
+  "                    shutil.copyfileobj(src_f, dst_f, 1024 * 1024)",
+  "                perm = (info.external_attr >> 16) & 0o777",
+  "                if perm:",
+  "                    try: os.chmod(target, perm)",
+  "                    except OSError: pass",
+  "                count += 1",
+  'elif lower.endswith((".tar", ".tar.gz", ".tgz", ".tar.bz2", ".tbz2", ".tar.xz", ".txz")):',
+  "    with tarfile.open(archive, 'r:*') as tf:",
+  "        members = tf.getmembers()",
+  "        for m in members:",
+  "            safe_join(dest_real, m.name)",
+  "        try:",
+  '            tf.extractall(path=dest_real, filter="data")',
+  "        except TypeError:",
+  "            tf.extractall(path=dest_real)",
+  "        count = len(members)",
+  'elif lower.endswith((".tar.zst", ".tzst")):',
+  '    tar_bin = shutil.which("tar")',
+  '    zstd_bin = shutil.which("zstd")',
+  "    if not tar_bin or not zstd_bin:",
+  '        sys.stderr.write("tar + zstd CLI required to extract .tar.zst\\n")',
+  "        sys.exit(2)",
+  '    proc = subprocess.run([tar_bin, "--use-compress-program=zstd", "-xf", archive, "-C", dest_real], capture_output=True, text=True)',
+  "    if proc.returncode != 0:",
+  '        sys.stderr.write((proc.stderr or proc.stdout or "tar.zst extract failed") + "\\n")',
+  "        sys.exit(proc.returncode)",
+  'elif lower.endswith(".gz"):',
+  '    out_file = os.path.join(dest_real, name[:-3] or (name + ".out"))',
+  '    with gzip.open(archive, "rb") as fin, open(out_file, "wb") as fout:',
+  "        shutil.copyfileobj(fin, fout, 1024 * 1024)",
+  "    count = 1",
+  'elif lower.endswith(".bz2"):',
+  '    out_file = os.path.join(dest_real, name[:-4] or (name + ".out"))',
+  '    with bz2.open(archive, "rb") as fin, open(out_file, "wb") as fout:',
+  "        shutil.copyfileobj(fin, fout, 1024 * 1024)",
+  "    count = 1",
+  'elif lower.endswith(".xz"):',
+  '    out_file = os.path.join(dest_real, name[:-3] or (name + ".out"))',
+  '    with lzma.open(archive, "rb") as fin, open(out_file, "wb") as fout:',
+  "        shutil.copyfileobj(fin, fout, 1024 * 1024)",
+  "    count = 1",
+  'elif lower.endswith(".7z"):',
+  '    bin7z = shutil.which("7z") or shutil.which("7zz") or shutil.which("7za")',
+  "    if not bin7z:",
+  '        sys.stderr.write("7z CLI not found (install p7zip / sevenzip)\\n")',
+  "        sys.exit(2)",
+  '    proc = subprocess.run([bin7z, "x", "-y", "-o" + dest_real, archive], capture_output=True, text=True)',
+  "    if proc.returncode != 0:",
+  '        sys.stderr.write((proc.stderr or proc.stdout or "7z extract failed") + "\\n")',
+  "        sys.exit(proc.returncode)",
+  'elif lower.endswith(".rar"):',
+  '    unrar = shutil.which("unrar")',
+  '    unar = shutil.which("unar")',
+  '    bin7z = shutil.which("7z") or shutil.which("7zz")',
+  "    if unrar:",
+  '        cmd = [unrar, "x", "-o+", "-y", archive, dest_real + os.sep]',
+  "    elif unar:",
+  '        cmd = [unar, "-f", "-o", dest_real, archive]',
+  "    elif bin7z:",
+  '        cmd = [bin7z, "x", "-y", "-o" + dest_real, archive]',
+  "    else:",
+  '        sys.stderr.write("unrar / unar / 7z CLI not found to extract .rar\\n")',
+  "        sys.exit(2)",
+  "    proc = subprocess.run(cmd, capture_output=True, text=True)",
+  "    if proc.returncode != 0:",
+  '        sys.stderr.write((proc.stderr or proc.stdout or "rar extract failed") + "\\n")',
+  "        sys.exit(proc.returncode)",
+  "else:",
+  '    sys.stderr.write("Unsupported archive format: " + name + "\\n")',
+  "    sys.exit(2)",
+  "",
+  'print(json.dumps({"ok": True, "destDir": dest_real, "archiveName": name, "extractedCount": count}))'
+].join("\n");
+function wrapShellForPython(pyCode) {
+  return `python3 - "$@" <<'PYEOF'
+${pyCode}
+PYEOF
+`;
+}
+async function compressLocalPath(opts) {
+  const src = expandLocalPath(opts.sourcePath);
+  const outDir = opts.outputDir ? expandLocalPath(opts.outputDir) : path10.dirname(src);
+  const { stdout } = await execFileAsync2(
+    "python3",
+    ["-c", ARCHIVE_COMPRESS_PY, src, opts.format, outDir, opts.outputName],
+    { timeout: 12e4, maxBuffer: 4 * 1024 * 1024 }
+  );
+  return JSON.parse(stdout.trim());
+}
+async function compressRemotePath(target, opts) {
+  const outDir = opts.outputDir?.trim() || path10.posix.dirname(opts.sourcePath);
+  const { stdout } = await runSshScript(
+    target,
+    wrapShellForPython(ARCHIVE_COMPRESS_PY),
+    [opts.sourcePath, opts.format, outDir, opts.outputName],
+    12e4
+  );
+  return JSON.parse(stdout.trim());
+}
+async function extractLocalArchive(opts) {
+  const arc = expandLocalPath(opts.archivePath);
+  const dest = opts.destDir?.trim() ? expandLocalPath(opts.destDir) : path10.dirname(arc);
+  const { stdout } = await execFileAsync2(
+    "python3",
+    ["-c", ARCHIVE_EXTRACT_PY, arc, dest],
+    { timeout: 12e4, maxBuffer: 4 * 1024 * 1024 }
+  );
+  return JSON.parse(stdout.trim());
+}
+async function extractRemoteArchive(target, opts) {
+  const dest = opts.destDir?.trim() || path10.posix.dirname(opts.archivePath);
+  const { stdout } = await runSshScript(
+    target,
+    wrapShellForPython(ARCHIVE_EXTRACT_PY),
+    [opts.archivePath, dest],
+    12e4
+  );
+  return JSON.parse(stdout.trim());
+}
+
 // src/server.ts
 var APP_URI = "ui://file-tree/app.html";
-var __dirname = path10.dirname(fileURLToPath(import.meta.url));
-var PLUGIN_ROOT = path10.resolve(__dirname, "..");
+var __dirname = path11.dirname(fileURLToPath(import.meta.url));
+var PLUGIN_ROOT = path11.resolve(__dirname, "..");
 function parseDataDir() {
   for (const arg of process.argv.slice(2)) {
     if (arg.startsWith("--data-dir=")) {
@@ -41959,11 +42201,11 @@ function parseDataDir() {
       if (val) return val;
     }
   }
-  return path10.join(os10.homedir(), ".gemini", "config", "plugins", "file-tree", ".data");
+  return path11.join(os10.homedir(), ".gemini", "config", "plugins", "file-tree", ".data");
 }
 var DATA_DIR = parseDataDir();
 async function readAppHtml() {
-  const htmlPath = process.env.FILE_TREE_APP_HTML || path10.resolve(__dirname, "app.html");
+  const htmlPath = process.env.FILE_TREE_APP_HTML || path11.resolve(__dirname, "app.html");
   return fs7.readFile(htmlPath, "utf8");
 }
 var cachedPdfAssets = null;
@@ -41973,7 +42215,7 @@ async function getPdfAssetBase64(kind, filename) {
   }
   if (!cachedPdfAssets) {
     try {
-      const gz = await fs7.readFile(path10.resolve(__dirname, "pdf-assets.json.gz"));
+      const gz = await fs7.readFile(path11.resolve(__dirname, "pdf-assets.json.gz"));
       cachedPdfAssets = JSON.parse(gunzipSync(gz).toString("utf8"));
     } catch {
       cachedPdfAssets = { cmaps: {}, standardFonts: {} };
@@ -41982,7 +42224,7 @@ async function getPdfAssetBase64(kind, filename) {
   const bucket = kind === "cMapUrl" ? cachedPdfAssets.cmaps : cachedPdfAssets.standardFonts;
   if (bucket[filename]) return bucket[filename];
   const sub = kind === "cMapUrl" ? "cmaps" : "standard_fonts";
-  const diskPath = path10.join(PLUGIN_ROOT, "node_modules", "pdfjs-dist", sub, filename);
+  const diskPath = path11.join(PLUGIN_ROOT, "node_modules", "pdfjs-dist", sub, filename);
   const raw = await fs7.readFile(diskPath);
   const b64 = raw.toString("base64");
   bucket[filename] = b64;
@@ -42302,6 +42544,78 @@ registerAppTool(
       const result = mode === "local" ? await renameLocalPath(targetPath, newName) : (() => {
         if (!remote?.host) throw new Error("Remote SSH host is required");
         return renameRemotePath(remote, targetPath, newName);
+      })();
+      return appJsonResult(await result);
+    } catch (err) {
+      return {
+        isError: true,
+        content: [
+          {
+            type: "text",
+            text: err instanceof Error ? err.message : String(err)
+          }
+        ]
+      };
+    }
+  }
+);
+var compressPathSchema = external_exports.object({
+  mode: external_exports.enum(["local", "remote"]),
+  sourcePath: external_exports.string().min(1),
+  format: external_exports.enum(["zip", "tar.gz", "tar.bz2", "tar.xz", "tar", "7z", "gz"]),
+  outputDir: external_exports.string().optional(),
+  outputName: external_exports.string().min(1).max(255),
+  remote: remoteTargetSchema.optional()
+});
+registerAppTool(
+  server,
+  "ft_compress_path",
+  {
+    title: "Compress file or directory",
+    description: "Compress a local or remote file/folder into zip, tar.gz, tar.bz2, tar.xz, tar, 7z, or gz.",
+    inputSchema: compressPathSchema,
+    _meta: APP_ONLY_META
+  },
+  async ({ mode, sourcePath, format, outputDir, outputName, remote }) => {
+    try {
+      const result = mode === "local" ? await compressLocalPath({ sourcePath, format, outputDir, outputName }) : (() => {
+        if (!remote?.host) throw new Error("Remote SSH host is required");
+        return compressRemotePath(remote, { sourcePath, format, outputDir, outputName });
+      })();
+      return appJsonResult(await result);
+    } catch (err) {
+      return {
+        isError: true,
+        content: [
+          {
+            type: "text",
+            text: err instanceof Error ? err.message : String(err)
+          }
+        ]
+      };
+    }
+  }
+);
+var extractArchiveSchema = external_exports.object({
+  mode: external_exports.enum(["local", "remote"]),
+  archivePath: external_exports.string().min(1),
+  destDir: external_exports.string().optional(),
+  remote: remoteTargetSchema.optional()
+});
+registerAppTool(
+  server,
+  "ft_extract_archive",
+  {
+    title: "Extract archive file",
+    description: "Extract zip, tar.gz/tgz, tar.bz2, tar.xz, tar.zst, tar, gz, bz2, xz, 7z, or rar to current or custom folder.",
+    inputSchema: extractArchiveSchema,
+    _meta: APP_ONLY_META
+  },
+  async ({ mode, archivePath, destDir, remote }) => {
+    try {
+      const result = mode === "local" ? await extractLocalArchive({ archivePath, destDir }) : (() => {
+        if (!remote?.host) throw new Error("Remote SSH host is required");
+        return extractRemoteArchive(remote, { archivePath, destDir });
       })();
       return appJsonResult(await result);
     } catch (err) {
@@ -43246,15 +43560,15 @@ registerAppTool(
     const cleanB64 = base643.replace(/^data:[^;]+;base64,/, "").replace(/\s+/g, "");
     const rawBuf = Buffer.from(cleanB64, "base64");
     const isJpeg = mimeType.toLowerCase().includes("jpeg") || mimeType.toLowerCase().includes("jpg");
-    const tmpIn = path10.join(os10.tmpdir(), `agy-ft-clip-${process.pid}-${Date.now()}.${isJpeg ? "jpg" : "png"}`);
-    const tmpPng = path10.join(os10.tmpdir(), `agy-ft-clip-${process.pid}-${Date.now()}.png`);
+    const tmpIn = path11.join(os10.tmpdir(), `agy-ft-clip-${process.pid}-${Date.now()}.${isJpeg ? "jpg" : "png"}`);
+    const tmpPng = path11.join(os10.tmpdir(), `agy-ft-clip-${process.pid}-${Date.now()}.png`);
     try {
       await fs7.writeFile(tmpIn, rawBuf);
       let pngPath = tmpIn;
       if (process.platform === "darwin") {
         if (isJpeg) {
           await new Promise((resolve3, reject) => {
-            execFile6(
+            execFile7(
               "sips",
               ["-s", "format", "png", tmpIn, "--out", tmpPng],
               { timeout: 8e3 },
@@ -43265,7 +43579,7 @@ registerAppTool(
         }
         const escaped = pngPath.replace(/\\/g, "\\\\").replace(/"/g, '\\"');
         await new Promise((resolve3, reject) => {
-          execFile6(
+          execFile7(
             "osascript",
             ["-e", `set the clipboard to (read (POSIX file "${escaped}") as \xABclass PNGf\xBB)`],
             { timeout: 8e3 },
