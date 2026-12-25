@@ -511,7 +511,8 @@ const nbRunningCells = new Set<number>();
 const nbCellTimings = new Map<number, NbCellTiming>();
 let nbLiveTimer: number | null = null;
 const nbEditingMdCells = new Set<number>();
-const nbZoomedImages = new Set<string>();
+const nbImageZoomPct = new Map<string, number>();
+let imgLightboxState: { imgKey: string; base64: string; mimeType: string; zoomPct: number } | null = null;
 const nbImageStore = new Map<string, { base64: string; mimeType: string }>();
 let pythonEnvs: PythonEnvInfo[] = [];
 let pythonEnvsKey = "";
@@ -2770,7 +2771,7 @@ function clearPreviewState(): void {
   nbCellTimings.clear();
   stopNbLiveTimer();
   nbEditingMdCells.clear();
-  nbZoomedImages.clear();
+  nbImageZoomPct.clear();
   nbImageStore.clear();
 }
 
@@ -3351,7 +3352,7 @@ async function openPreview(filePath: string): Promise<void> {
   nbCellTimings.clear();
   stopNbLiveTimer();
   nbEditingMdCells.clear();
-  nbZoomedImages.clear();
+  nbImageZoomPct.clear();
   nbImageStore.clear();
   pdfScale = 1.1;
 
@@ -4105,6 +4106,7 @@ function mountShell(): void {
     <div id="ft-rename-modal" class="ft-info-backdrop" role="dialog" aria-modal="true"></div>
     <div id="ft-archive-modal" class="ft-info-backdrop" role="dialog" aria-modal="true"></div>
     <div id="ft-update-modal" class="ft-info-backdrop" role="dialog" aria-modal="true"></div>
+    <div id="ft-img-lightbox" class="ft-img-lightbox" role="dialog" aria-modal="true"></div>
     <input id="ft-agent-file-input" type="file" multiple style="display:none" />
   `;
   const stage = document.getElementById("ft-term-stage");
@@ -4839,18 +4841,33 @@ function renderNotebookOutput(out: NotebookOutput, cellIdx: number, outIdx: numb
       const b64 = (Array.isArray(b64Raw) ? b64Raw.join("") : b64Raw).replace(/\s+/g, "");
       const imgKey = `${cellIdx}:${outIdx}:${tag}`;
       nbImageStore.set(imgKey, { base64: b64, mimeType: mime });
-      const zoomed = nbZoomedImages.has(imgKey);
+      const zoomPct = nbImageZoomPct.get(imgKey) ?? 100;
+      const isZoomed = zoomPct !== 100;
+      const imgStyle = isZoomed ? `style="width:${zoomPct}%;max-width:none;max-height:none"` : "";
       return `
-        <div class="nb-img-card ${zoomed ? "zoomed" : ""}">
+        <div class="nb-img-card ${isZoomed ? "zoomed" : ""}" data-nb-img-card="${escapeHtml(imgKey)}">
           <div class="nb-img-toolbar">
             <button class="btn btn-xs" data-action="nb-copy-img" data-img-key="${escapeHtml(
               imgKey
-            )}" title="复制高清图片到系统剪贴板">📋 复制图片</button>
-            <button class="btn btn-xs" data-action="nb-zoom-img" data-img-key="${escapeHtml(
+            )}" title="复制高清图片到系统剪贴板">📋 复制</button>
+            <button class="btn btn-xs" data-action="nb-zoom-out" data-img-key="${escapeHtml(
               imgKey
-            )}" title="${zoomed ? "还原大小" : "放大显示"}">${zoomed ? "缩小" : "🔍 放大"}</button>
+            )}" title="缩小图片">−</button>
+            <button class="btn btn-xs nb-img-zoom-pct" data-action="nb-zoom-reset" data-img-key="${escapeHtml(
+              imgKey
+            )}" title="还原 100%">${zoomPct}%</button>
+            <button class="btn btn-xs" data-action="nb-zoom-in" data-img-key="${escapeHtml(
+              imgKey
+            )}" title="放大图片">+</button>
+            <button class="btn btn-xs" data-action="nb-img-lightbox" data-img-key="${escapeHtml(
+              imgKey
+            )}" title="全屏放大查看">⤢</button>
           </div>
-          <img class="nb-out-img" src="data:${mime};base64,${escapeHtml(b64)}" />
+          <div class="nb-img-viewport">
+            <img class="nb-out-img" data-action="nb-img-lightbox" data-img-key="${escapeHtml(
+              imgKey
+            )}" ${imgStyle} src="data:${mime};base64,${escapeHtml(b64)}" />
+          </div>
         </div>
       `;
     };
@@ -6623,6 +6640,80 @@ function openContextMenu(st: ContextMenuState): void {
   const maxY = Math.max(8, window.innerHeight - rect.height - 8);
   menu.style.left = `${Math.min(st.x, maxX)}px`;
   menu.style.top = `${Math.min(st.y, maxY)}px`;
+}
+
+function closeImgLightbox(): void {
+  imgLightboxState = null;
+  const lb = document.getElementById("ft-img-lightbox");
+  if (lb) {
+    lb.classList.remove("open");
+    lb.innerHTML = "";
+  }
+}
+
+function renderImgLightbox(): void {
+  const lb = document.getElementById("ft-img-lightbox");
+  if (!lb) return;
+  if (!imgLightboxState) {
+    lb.classList.remove("open");
+    lb.innerHTML = "";
+    return;
+  }
+  const st = imgLightboxState;
+  const imgStyle =
+    st.zoomPct === 0
+      ? "max-width:100%;max-height:100%;width:auto;height:auto"
+      : `width:${st.zoomPct}%;max-width:none;max-height:none;height:auto`;
+  const pctLabel = st.zoomPct === 0 ? "适应" : `${st.zoomPct}%`;
+  lb.innerHTML = `
+    <div class="ft-lightbox-bar">
+      <div class="ft-lightbox-controls">
+        <button class="btn btn-xs" data-action="lb-zoom-out" title="缩小">−</button>
+        <button class="btn btn-xs nb-img-zoom-pct" data-action="lb-zoom-fit" title="适应窗口">${pctLabel}</button>
+        <button class="btn btn-xs" data-action="lb-zoom-in" title="放大">+</button>
+        <button class="btn btn-xs" data-action="lb-zoom-100" title="100% 满宽">100%</button>
+        <button class="btn btn-xs" data-action="lb-zoom-150" title="150%">150%</button>
+        <button class="btn btn-xs" data-action="lb-zoom-200" title="200%">200%</button>
+      </div>
+      <div class="ft-lightbox-controls">
+        <button class="btn btn-xs" data-action="nb-copy-img" data-img-key="${escapeHtml(
+          st.imgKey
+        )}">📋 复制图片</button>
+        <button class="icon-btn" data-action="lb-close" title="关闭 (Esc)">${ICONS.close}</button>
+      </div>
+    </div>
+    <div class="ft-lightbox-stage" id="ft-lightbox-stage">
+      <img style="${imgStyle}" src="data:${st.mimeType};base64,${escapeHtml(st.base64)}" />
+    </div>
+  `;
+  lb.classList.add("open");
+}
+
+function updateInlineNbImageZoom(imgKey: string, nextPct: number): void {
+  const clamped = Math.max(40, Math.min(350, Math.round(nextPct)));
+  if (clamped === 100) nbImageZoomPct.delete(imgKey);
+  else nbImageZoomPct.set(imgKey, clamped);
+
+  const cards = document.querySelectorAll<HTMLElement>("[data-nb-img-card]");
+  for (const card of cards) {
+    if (card.dataset.nbImgCard !== imgKey) continue;
+    const isZoomed = clamped !== 100;
+    card.classList.toggle("zoomed", isZoomed);
+    const pctBtn = card.querySelector<HTMLElement>(".nb-img-zoom-pct");
+    if (pctBtn) pctBtn.textContent = `${clamped}%`;
+    const img = card.querySelector<HTMLImageElement>(".nb-out-img");
+    if (img) {
+      if (isZoomed) {
+        img.style.width = `${clamped}%`;
+        img.style.maxWidth = "none";
+        img.style.maxHeight = "none";
+      } else {
+        img.style.width = "";
+        img.style.maxWidth = "";
+        img.style.maxHeight = "";
+      }
+    }
+  }
 }
 
 function closeFileInfoModal(): void {
@@ -8477,15 +8568,77 @@ function bindEvents(): void {
           if (entry) void copyImageBase64(entry.base64, entry.mimeType);
           return;
         }
-        case "nb-zoom-img": {
+        case "nb-zoom-in": {
           const key = actionEl.dataset.imgKey;
           if (key) {
-            if (nbZoomedImages.has(key)) nbZoomedImages.delete(key);
-            else nbZoomedImages.add(key);
-            renderPreview();
+            const cur = nbImageZoomPct.get(key) ?? 100;
+            updateInlineNbImageZoom(key, cur + 25);
           }
           return;
         }
+        case "nb-zoom-out": {
+          const key = actionEl.dataset.imgKey;
+          if (key) {
+            const cur = nbImageZoomPct.get(key) ?? 100;
+            updateInlineNbImageZoom(key, cur - 25);
+          }
+          return;
+        }
+        case "nb-zoom-reset": {
+          const key = actionEl.dataset.imgKey;
+          if (key) updateInlineNbImageZoom(key, 100);
+          return;
+        }
+        case "nb-img-lightbox": {
+          const key = actionEl.dataset.imgKey;
+          const entry = key ? nbImageStore.get(key) : undefined;
+          if (key && entry) {
+            imgLightboxState = { imgKey: key, base64: entry.base64, mimeType: entry.mimeType, zoomPct: 0 };
+            renderImgLightbox();
+          }
+          return;
+        }
+        case "lb-close":
+          closeImgLightbox();
+          return;
+        case "lb-zoom-fit":
+          if (imgLightboxState) {
+            imgLightboxState.zoomPct = 0;
+            renderImgLightbox();
+          }
+          return;
+        case "lb-zoom-in":
+          if (imgLightboxState) {
+            const cur = imgLightboxState.zoomPct === 0 ? 100 : imgLightboxState.zoomPct;
+            imgLightboxState.zoomPct = Math.min(350, cur + 25);
+            renderImgLightbox();
+          }
+          return;
+        case "lb-zoom-out":
+          if (imgLightboxState) {
+            const cur = imgLightboxState.zoomPct === 0 ? 100 : imgLightboxState.zoomPct;
+            imgLightboxState.zoomPct = Math.max(40, cur - 25);
+            renderImgLightbox();
+          }
+          return;
+        case "lb-zoom-100":
+          if (imgLightboxState) {
+            imgLightboxState.zoomPct = 100;
+            renderImgLightbox();
+          }
+          return;
+        case "lb-zoom-150":
+          if (imgLightboxState) {
+            imgLightboxState.zoomPct = 150;
+            renderImgLightbox();
+          }
+          return;
+        case "lb-zoom-200":
+          if (imgLightboxState) {
+            imgLightboxState.zoomPct = 200;
+            renderImgLightbox();
+          }
+          return;
         case "nb-toggle-md-edit": {
           const idx = Number(actionEl.dataset.idx);
           if (Number.isInteger(idx)) {
@@ -9179,12 +9332,21 @@ function bindEvents(): void {
     if (archiveModalState && !archiveModalState.submitting && target && target.id === "ft-archive-modal") {
       closeArchiveModal();
     }
+    if (imgLightboxState && target && target.id === "ft-lightbox-stage") {
+      closeImgLightbox();
+    }
     if (updateModalOpen && !updateApplying && target && target.id === "ft-update-modal") {
       closeUpdateModal();
     }
   });
 
   document.addEventListener("keydown", (ev) => {
+    if (ev.key === "Escape") {
+      if (imgLightboxState) {
+        closeImgLightbox();
+        return;
+      }
+    }
     if (ev.key === "Enter" && renameModalState && !renameModalState.submitting) {
       const active = document.activeElement as HTMLElement | null;
       if (active && active.id === "ft-rename-input") {
