@@ -296,9 +296,16 @@ interface RenameModalState {
   error?: string;
 }
 
+interface DockPadState {
+  kind: "preview" | "term";
+  x: number;
+  y: number;
+}
+
 let ctxMenuState: ContextMenuState | null = null;
 let fileInfoModalState: FileInfoModalState | null = null;
 let renameModalState: RenameModalState | null = null;
+let dockPadState: DockPadState | null = null;
 let lastScrolledPrimaryTabId: string | null = null;
 let lastScrolledSecondaryTabId: string | null = null;
 let availableUpdate: UpdateCheckResult | null = null;
@@ -4076,6 +4083,7 @@ function mountShell(): void {
     <div id="ft-footer" class="status-footer"></div>
     <div id="ft-toast" class="toast"></div>
     <div id="ft-ctx-menu" class="ft-ctx-menu" role="menu"></div>
+    <div id="ft-dock-pad" class="ft-dock-pad" role="menu"></div>
     <div id="ft-info-modal" class="ft-info-backdrop" role="dialog" aria-modal="true"></div>
     <div id="ft-rename-modal" class="ft-info-backdrop" role="dialog" aria-modal="true"></div>
     <div id="ft-update-modal" class="ft-info-backdrop" role="dialog" aria-modal="true"></div>
@@ -5937,6 +5945,70 @@ function renderFileTabInner(
   };
 }
 
+function renderDockDirectionIcon(pos: DockPosition | TermDockPosition): string {
+  const fill =
+    pos === "top"
+      ? `<rect x="2.2" y="2.2" width="11.6" height="4.4" rx="1" fill="currentColor" opacity="0.88"/>`
+      : pos === "bottom"
+      ? `<rect x="2.2" y="9.4" width="11.6" height="4.4" rx="1" fill="currentColor" opacity="0.88"/>`
+      : pos === "left"
+      ? `<rect x="2.2" y="2.2" width="4.6" height="11.6" rx="1" fill="currentColor" opacity="0.88"/>`
+      : `<rect x="9.2" y="2.2" width="4.6" height="11.6" rx="1" fill="currentColor" opacity="0.88"/>`;
+  return `<svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true"><rect x="1.5" y="1.5" width="13" height="13" rx="2" stroke="currentColor" stroke-width="1.35"/>${fill}</svg>`;
+}
+
+function closeDockPad(): void {
+  dockPadState = null;
+  const pad = document.getElementById("ft-dock-pad");
+  if (pad) {
+    pad.classList.remove("open");
+    pad.innerHTML = "";
+  }
+}
+
+function openDockPad(kind: "preview" | "term", anchorEl: HTMLElement): void {
+  if (dockPadState && dockPadState.kind === kind) {
+    closeDockPad();
+    return;
+  }
+  const rect = anchorEl.getBoundingClientRect();
+  dockPadState = { kind, x: rect.right, y: rect.bottom + 5 };
+  const pad = document.getElementById("ft-dock-pad");
+  if (!pad) return;
+
+  const isPreview = kind === "preview";
+  const cur = isPreview ? previewDock : termDock;
+  const act = isPreview ? "dock-preview" : "dock-term";
+  const title = isPreview ? "工作区停靠方向" : "终端停靠方向";
+
+  pad.innerHTML = `
+    <div class="ft-dock-pad-title">${escapeHtml(title)}</div>
+    <div class="ft-dpad-grid">
+      <span></span>
+      <button class="ft-dpad-btn ${cur === "top" ? "active" : ""}" data-action="${act}" data-pos="top" title="顶部">↑</button>
+      <span></span>
+      <button class="ft-dpad-btn ${cur === "left" ? "active" : ""}" data-action="${act}" data-pos="left" title="左侧" ${
+        isPreview ? "" : "disabled"
+      }>←</button>
+      <span class="ft-dpad-hub"><span class="ft-dpad-hub-dot"></span></span>
+      <button class="ft-dpad-btn ${cur === "right" ? "active" : ""}" data-action="${act}" data-pos="right" title="右侧">→</button>
+      <span></span>
+      <button class="ft-dpad-btn ${cur === "bottom" ? "active" : ""}" data-action="${act}" data-pos="bottom" title="底部">↓</button>
+      <span></span>
+    </div>
+  `;
+
+  pad.classList.add("open");
+  const padRect = pad.getBoundingClientRect();
+  const left = Math.max(8, Math.min(rect.right - padRect.width, window.innerWidth - padRect.width - 8));
+  const fitsBelow = rect.bottom + 6 + padRect.height <= window.innerHeight - 8;
+  const top = fitsBelow
+    ? rect.bottom + 5
+    : Math.max(8, rect.top - padRect.height - 5);
+  pad.style.left = `${left}px`;
+  pad.style.top = `${top}px`;
+}
+
 function renderWorkbenchGroupTabBar(
   groupIdx: 0 | 1,
   tabs: WorkbenchTab[],
@@ -5944,12 +6016,10 @@ function renderWorkbenchGroupTabBar(
   isSplit: boolean
 ): string {
   const dockControls = `
-    <span class="dock-btn-group" title="切换整体工作区停靠方向">
-      <button class="dock-btn ${previewDock === "top" ? "active" : ""}" data-action="dock-preview" data-pos="top">↑</button>
-      <button class="dock-btn ${previewDock === "bottom" ? "active" : ""}" data-action="dock-preview" data-pos="bottom">↓</button>
-      <button class="dock-btn ${previewDock === "left" ? "active" : ""}" data-action="dock-preview" data-pos="left">←</button>
-      <button class="dock-btn ${previewDock === "right" ? "active" : ""}" data-action="dock-preview" data-pos="right">→</button>
-    </span>
+    <button class="icon-btn dock-trigger-btn ${dockPadState?.kind === "preview" ? "open" : ""}"
+            data-action="toggle-dock-pad"
+            data-dock-kind="preview"
+            title="切换停靠方向（点击打开方向盘）">${renderDockDirectionIcon(previewDock)}</button>
   `;
 
   return `
@@ -7054,11 +7124,10 @@ function renderTerminalHeader(): void {
       <button class="icon-btn" data-action="term-new-tab" title="在当前目录新建终端标签页">+</button>
     </div>
     <div class="term-actions">
-      <span class="dock-btn-group" title="切换终端停靠位置">
-        <button class="dock-btn ${termDock === "top" ? "active" : ""}" data-action="dock-term" data-pos="top">↑</button>
-        <button class="dock-btn ${termDock === "bottom" ? "active" : ""}" data-action="dock-term" data-pos="bottom">↓</button>
-        <button class="dock-btn ${termDock === "right" ? "active" : ""}" data-action="dock-term" data-pos="right">→</button>
-      </span>
+      <button class="icon-btn dock-trigger-btn ${dockPadState?.kind === "term" ? "open" : ""}"
+              data-action="toggle-dock-pad"
+              data-dock-kind="term"
+              title="切换终端停靠方向（点击打开方向盘）">${renderDockDirectionIcon(termDock)}</button>
       <button class="btn btn-xs" data-action="term-cd-root" title="切换到当前浏览目录">cd</button>
       <button class="btn btn-xs" data-action="term-ctrl-c" title="发送 Ctrl+C">^C</button>
       <button class="icon-btn" data-action="term-hide" title="隐藏终端区">−</button>
@@ -7914,13 +7983,20 @@ function bindEvents(): void {
           mdRenderMode = !mdRenderMode;
           renderPreview();
           return;
+        case "toggle-dock-pad": {
+          const kind = actionEl.dataset.dockKind === "term" ? "term" : "preview";
+          openDockPad(kind, actionEl);
+          return;
+        }
         case "dock-preview": {
           const pos = actionEl.dataset.pos as DockPosition | undefined;
+          closeDockPad();
           if (pos && ["top", "bottom", "left", "right"].includes(pos)) setPreviewDock(pos);
           return;
         }
         case "dock-term": {
           const pos = actionEl.dataset.pos as TermDockPosition | undefined;
+          closeDockPad();
           if (pos && ["top", "bottom", "right"].includes(pos)) setTermDock(pos);
           return;
         }
@@ -8685,6 +8761,12 @@ function bindEvents(): void {
     if (ctxMenuState && (!target || !target.closest("#ft-ctx-menu"))) {
       closeContextMenu();
     }
+    if (
+      dockPadState &&
+      (!target || (!target.closest("#ft-dock-pad") && !target.closest('[data-action="toggle-dock-pad"]')))
+    ) {
+      closeDockPad();
+    }
     if (fileInfoModalState && target && target.id === "ft-info-modal") {
       closeFileInfoModal();
     }
@@ -8707,6 +8789,7 @@ function bindEvents(): void {
     }
     if (ev.key === "Escape") {
       if (ctxMenuState) closeContextMenu();
+      if (dockPadState) closeDockPad();
       if (fileInfoModalState) closeFileInfoModal();
       if (renameModalState && !renameModalState.submitting) closeRenameModal();
       if (updateModalOpen && !updateApplying) closeUpdateModal();

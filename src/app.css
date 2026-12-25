@@ -3695,3 +3695,101 @@ body {
   align-items: center;
   gap: 6px;
 }
+
+/* Compact Dock Direction Wheel (D-Pad Popover) */
+.dock-trigger-btn {
+  position: relative;
+}
+
+.dock-trigger-btn.open {
+  background: var(--info-bg);
+  color: var(--accent);
+}
+
+.ft-dock-pad {
+  position: fixed;
+  z-index: 125;
+  display: none;
+  flex-direction: column;
+  align-items: center;
+  gap: 5px;
+  padding: 8px;
+  border-radius: 14px;
+  border: 1px solid var(--border-1);
+  background: var(--bg-2);
+  box-shadow: 0 12px 30px rgba(0, 0, 0, 0.45);
+  user-select: none;
+}
+
+.ft-dock-pad.open {
+  display: flex;
+}
+
+.ft-dock-pad-title {
+  font-size: 10.5px;
+  color: var(--fg-3);
+  line-height: 1;
+}
+
+.ft-dpad-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 28px);
+  grid-template-rows: repeat(3, 28px);
+  gap: 3px;
+  padding: 4px;
+  border-radius: 50%;
+  background: var(--bg-1);
+  border: 1px solid var(--border-2);
+}
+
+.ft-dpad-btn {
+  width: 28px;
+  height: 28px;
+  border: 1px solid var(--border-2);
+  border-radius: 50%;
+  background: var(--bg-2);
+  color: var(--fg-2);
+  font-size: 13px;
+  line-height: 1;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  transition: background 0.12s, color 0.12s, border-color 0.12s, transform 0.1s;
+}
+
+.ft-dpad-btn:hover:not(:disabled) {
+  background: var(--bg-3);
+  color: var(--fg-1);
+  border-color: var(--border-1);
+  transform: scale(1.06);
+}
+
+.ft-dpad-btn.active {
+  background: var(--info-bg);
+  color: var(--accent);
+  border-color: var(--accent);
+  font-weight: 700;
+}
+
+.ft-dpad-btn:disabled {
+  opacity: 0.22;
+  cursor: not-allowed;
+}
+
+.ft-dpad-hub {
+  width: 28px;
+  height: 28px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--fg-3);
+}
+
+.ft-dpad-hub-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--border-1);
+}
