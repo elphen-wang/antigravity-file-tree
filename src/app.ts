@@ -288,8 +288,19 @@ interface FileInfoModalState {
   error?: string;
 }
 
+interface RenameModalState {
+  path: string;
+  oldName: string;
+  isDir: boolean;
+  submitting: boolean;
+  error?: string;
+}
+
 let ctxMenuState: ContextMenuState | null = null;
 let fileInfoModalState: FileInfoModalState | null = null;
+let renameModalState: RenameModalState | null = null;
+let lastScrolledPrimaryTabId: string | null = null;
+let lastScrolledSecondaryTabId: string | null = null;
 let availableUpdate: UpdateCheckResult | null = null;
 let updateModalOpen = false;
 let updateChecking = false;
@@ -3058,7 +3069,8 @@ async function toggleExpandDir(dirPath: string, forceReload = false): Promise<vo
 
 // --- Preview, PDF & Notebook Runner ---
 function parseNotebookContent(raw: string): NbDocument {
-  const parsed = JSON.parse(raw) as Partial<NbDocument> & {
+  const cleaned = raw.replace(/^\uFEFF/, "");
+  const parsed = JSON.parse(cleaned) as Partial<NbDocument> & {
     cells?: Array<Record<string, unknown>>;
   };
   const cells: NbCell[] = Array.isArray(parsed.cells)
@@ -4065,6 +4077,7 @@ function mountShell(): void {
     <div id="ft-toast" class="toast"></div>
     <div id="ft-ctx-menu" class="ft-ctx-menu" role="menu"></div>
     <div id="ft-info-modal" class="ft-info-backdrop" role="dialog" aria-modal="true"></div>
+    <div id="ft-rename-modal" class="ft-info-backdrop" role="dialog" aria-modal="true"></div>
     <div id="ft-update-modal" class="ft-info-backdrop" role="dialog" aria-modal="true"></div>
     <input id="ft-agent-file-input" type="file" multiple style="display:none" />
   `;
@@ -5802,7 +5815,7 @@ function renderFileTabInner(
       `;
       bodyHtml = `<div id="ft-pdf-pages" class="pdf-pages"><div class="preview-placeholder"><span class="spinner"></span><span>正在渲染 PDF…</span></div></div>`;
     } else {
-      bodyHtml = `<div class="preview-placeholder"><strong>PDF 超过 10 MB 预览上限</strong>（${formatSize(
+      bodyHtml = `<div class="preview-placeholder"><strong>PDF 超过 25 MB 预览上限</strong>（${formatSize(
         fdata.size
       )}）</div>`;
     }
@@ -5941,15 +5954,17 @@ function renderWorkbenchGroupTabBar(
 
   return `
     <div class="wb-tabbar wb-group-tabbar" data-wb-drop-bar="${groupIdx}">
-      <div class="wb-tabs-left" data-wb-drop-bar="${groupIdx}">
-        ${
-          groupIdx === 0
-            ? `<button class="icon-btn ${treeCollapsed ? "active" : ""}" data-action="toggle-tree-col" title="${
-                treeCollapsed ? "展开文件树" : "折叠文件树（全宽阅读）"
-              }">${ICONS.sidebar}</button>
-               <span class="drag-grip" data-drag-dock="preview" title="按住拖动可停靠到 上 / 下 / 左 / 右">⋮⋮</span>`
-            : ""
-        }
+      ${
+        groupIdx === 0
+          ? `<div class="wb-tabbar-lead">
+               <button class="icon-btn ${treeCollapsed ? "active" : ""}" data-action="toggle-tree-col" title="${
+              treeCollapsed ? "展开文件树" : "折叠文件树（全宽阅读）"
+            }">${ICONS.sidebar}</button>
+               <span class="drag-grip" data-drag-dock="preview" title="按住拖动可停靠到 上 / 下 / 左 / 右">⋮⋮</span>
+             </div>`
+          : ""
+      }
+      <div class="wb-tabs-left" id="ft-wb-tabs-${groupIdx}" data-wb-drop-bar="${groupIdx}">
         ${tabs
           .map((t) => {
             const isAct = t.id === activeId;
@@ -5986,6 +6001,14 @@ function renderWorkbenchGroupTabBar(
           })
           .join("")}
       </div>
+      ${
+        tabs.length >= 2
+          ? `<div class="wb-tab-scroll-btns">
+               <button class="wb-tab-scroll-btn" data-action="wb-scroll-tabs" data-grp="${groupIdx}" data-dir="-1" title="向左滚动标签栏">‹</button>
+               <button class="wb-tab-scroll-btn" data-action="wb-scroll-tabs" data-grp="${groupIdx}" data-dir="1" title="向右滚动标签栏">›</button>
+             </div>`
+          : ""
+      }
       <div class="preview-actions">
         ${
           groupIdx === 0
@@ -6010,6 +6033,8 @@ function renderPreview(): void {
 
   const prevScrollPrimary = document.getElementById("ft-preview-body-primary")?.scrollTop ?? 0;
   const prevScrollSecondary = document.getElementById("ft-preview-body-secondary")?.scrollTop ?? 0;
+  const prevTabsScroll0 = document.getElementById("ft-wb-tabs-0")?.scrollLeft ?? 0;
+  const prevTabsScroll1 = document.getElementById("ft-wb-tabs-1")?.scrollLeft ?? 0;
 
   if (openTabs.length === 0) {
     pane.innerHTML = `
@@ -6083,6 +6108,27 @@ function renderPreview(): void {
   if (pBody && (!pdfToMount || pdfToMount.slot !== "primary")) pBody.scrollTop = prevScrollPrimary;
   const sBody = document.getElementById("ft-preview-body-secondary");
   if (sBody && (!pdfToMount || pdfToMount.slot !== "secondary")) sBody.scrollTop = prevScrollSecondary;
+
+  const tabsStrip0 = document.getElementById("ft-wb-tabs-0");
+  if (tabsStrip0) {
+    tabsStrip0.scrollLeft = prevTabsScroll0;
+    if (primaryTab.id !== lastScrolledPrimaryTabId) {
+      lastScrolledPrimaryTabId = primaryTab.id;
+      tabsStrip0
+        .querySelector<HTMLElement>(".wb-tab.active-group-tab")
+        ?.scrollIntoView({ inline: "nearest", block: "nearest" });
+    }
+  }
+  const tabsStrip1 = document.getElementById("ft-wb-tabs-1");
+  if (tabsStrip1 && secondaryTab) {
+    tabsStrip1.scrollLeft = prevTabsScroll1;
+    if (secondaryTab.id !== lastScrolledSecondaryTabId) {
+      lastScrolledSecondaryTabId = secondaryTab.id;
+      tabsStrip1
+        .querySelector<HTMLElement>(".wb-tab.active-group-tab")
+        ?.scrollIntoView({ inline: "nearest", block: "nearest" });
+    }
+  }
 
   for (const ag of ["claude", "codex"] as const) {
     const sc = document.getElementById(`ft-agent-scroll-${ag}`);
@@ -6397,12 +6443,28 @@ function openContextMenu(st: ContextMenuState): void {
   if (!menu) return;
 
   const isOpenFile = !st.isDir && openTabs.some((t) => t.kind === "file" && t.path === st.path);
+  const hasRelPath = Boolean(rootPath && st.path.startsWith(rootPath.replace(/\/+$/, "") + "/"));
   menu.innerHTML = `
-    <button class="ft-ctx-item" data-action="ctx-file-info"><span>ℹ</span><span>${escapeHtml(
-      tr("ctxFileInfo")
+    <button class="ft-ctx-item" data-action="ctx-rename"><span>✏️</span><span>${escapeHtml(
+      tr("ctxRename")
+    )}</span></button>
+    <div class="ft-ctx-sep"></div>
+    <button class="ft-ctx-item" data-action="ctx-copy-name"><span>📄</span><span>${escapeHtml(
+      tr("ctxCopyName")
     )}</span></button>
     <button class="ft-ctx-item" data-action="ctx-copy-path"><span>📋</span><span>${escapeHtml(
       tr("ctxCopyPath")
+    )}</span></button>
+    ${
+      hasRelPath
+        ? `<button class="ft-ctx-item" data-action="ctx-copy-relpath"><span>🔗</span><span>${escapeHtml(
+            tr("ctxCopyRelPath")
+          )}</span></button>`
+        : ""
+    }
+    <div class="ft-ctx-sep"></div>
+    <button class="ft-ctx-item" data-action="ctx-file-info"><span>ℹ</span><span>${escapeHtml(
+      tr("ctxFileInfo")
     )}</span></button>
     ${
       isOpenFile
@@ -6411,7 +6473,6 @@ function openContextMenu(st: ContextMenuState): void {
           )}</span></button>`
         : ""
     }
-    <div class="ft-ctx-sep"></div>
     <button class="ft-ctx-item" data-action="ctx-open-terminal"><span>⌘</span><span>${escapeHtml(
       tr("ctxOpenTerminal")
     )}</span></button>
@@ -6438,6 +6499,191 @@ function closeFileInfoModal(): void {
   if (modal) {
     modal.classList.remove("open");
     modal.innerHTML = "";
+  }
+}
+
+function closeRenameModal(): void {
+  renameModalState = null;
+  const modal = document.getElementById("ft-rename-modal");
+  if (modal) {
+    modal.classList.remove("open");
+    modal.innerHTML = "";
+  }
+}
+
+function renderRenameModal(): void {
+  const modal = document.getElementById("ft-rename-modal");
+  if (!modal) return;
+  if (!renameModalState) {
+    modal.classList.remove("open");
+    modal.innerHTML = "";
+    return;
+  }
+  const st = renameModalState;
+  modal.innerHTML = `
+    <div class="ft-info-card" style="width:min(400px, 100%)">
+      <div class="ft-info-head">
+        <div class="ft-info-head-title">
+          <span>✏️</span>
+          <span>${escapeHtml(tr("renameTitle"))}</span>
+        </div>
+        <button class="icon-btn" data-action="close-rename-modal" title="${escapeHtml(
+          tr("renameCancel")
+        )}">${ICONS.close}</button>
+      </div>
+      <div class="ft-info-body">
+        <label style="font-size:11.5px;color:var(--fg-2)" for="ft-rename-input">${escapeHtml(
+          tr("renameLabel")
+        )}</label>
+        <input id="ft-rename-input" class="text-input" value="${escapeHtml(st.oldName)}" ${
+          st.submitting ? "disabled" : ""
+        } />
+        ${st.error ? `<div class="banner error">${escapeHtml(st.error)}</div>` : ""}
+      </div>
+      <div class="ft-info-foot">
+        <button class="btn btn-xs" data-action="close-rename-modal" ${
+          st.submitting ? "disabled" : ""
+        }>${escapeHtml(tr("renameCancel"))}</button>
+        <button class="btn btn-xs btn-primary" data-action="submit-rename" ${
+          st.submitting ? "disabled" : ""
+        }>${st.submitting ? "…" : escapeHtml(tr("renameConfirm"))}</button>
+      </div>
+    </div>
+  `;
+  modal.classList.add("open");
+  const inp = document.getElementById("ft-rename-input") as HTMLInputElement | null;
+  if (inp && !st.submitting) {
+    inp.focus();
+    const dotIdx = !st.isDir ? st.oldName.lastIndexOf(".") : -1;
+    if (dotIdx > 0) inp.setSelectionRange(0, dotIdx);
+    else inp.select();
+  }
+}
+
+function openRenameModal(targetPath: string, oldName: string, isDir: boolean): void {
+  renameModalState = { path: targetPath, oldName, isDir, submitting: false };
+  renderRenameModal();
+}
+
+async function submitRenameModal(): Promise<void> {
+  if (!renameModalState || renameModalState.submitting) return;
+  const inp = document.getElementById("ft-rename-input") as HTMLInputElement | null;
+  const newName = (inp?.value || "").trim();
+  if (!newName) {
+    renameModalState.error = "请输入新名称";
+    renderRenameModal();
+    return;
+  }
+  if (newName === renameModalState.oldName) {
+    closeRenameModal();
+    return;
+  }
+
+  const { path: oldPath, isDir } = renameModalState;
+  renameModalState.submitting = true;
+  renameModalState.error = undefined;
+  renderRenameModal();
+
+  try {
+    const res = await callTool<{ ok: boolean; oldPath: string; newPath: string; name: string }>(
+      "ft_rename_path",
+      {
+        mode,
+        path: oldPath,
+        newName,
+        ...(mode === "remote" && activeRemote ? { remote: activeRemote } : {}),
+      }
+    );
+
+    const newPath = res.newPath;
+    // Update open tabs pointing to renamed file or inside renamed folder
+    const oldPrefix = oldPath.replace(/\/+$/, "") + "/";
+    const newPrefix = newPath.replace(/\/+$/, "") + "/";
+    let tabsUpdated = false;
+    for (const tab of openTabs) {
+      if (tab.kind !== "file" || !tab.path) continue;
+      if (tab.path === oldPath) {
+        tab.path = newPath;
+        tab.title = res.name;
+        if (tab.fileData) {
+          tab.fileData.path = newPath;
+          tab.fileData.name = res.name;
+        }
+        tabsUpdated = true;
+      } else if (isDir && tab.path.startsWith(oldPrefix)) {
+        tab.path = newPrefix + tab.path.slice(oldPrefix.length);
+        if (tab.fileData) tab.fileData.path = tab.path;
+        tabsUpdated = true;
+      }
+    }
+    if (selectedPath === oldPath) selectedPath = newPath;
+    else if (isDir && selectedPath && selectedPath.startsWith(oldPrefix)) {
+      selectedPath = newPrefix + selectedPath.slice(oldPrefix.length);
+    }
+
+    // Update expanded directories & children cache for renamed folder
+    if (isDir) {
+      const nextExpanded = new Set<string>();
+      for (const d of expandedSet) {
+        if (d === oldPath) nextExpanded.add(newPath);
+        else if (d.startsWith(oldPrefix)) nextExpanded.add(newPrefix + d.slice(oldPrefix.length));
+        else nextExpanded.add(d);
+      }
+      expandedSet.clear();
+      for (const d of nextExpanded) expandedSet.add(d);
+
+      const remapped = new Map<string, TreeEntry[]>();
+      for (const [k, v] of childrenMap.entries()) {
+        const nk = k === oldPath ? newPath : k.startsWith(oldPrefix) ? newPrefix + k.slice(oldPrefix.length) : k;
+        remapped.set(
+          nk,
+          v.map((entry) =>
+            entry.path.startsWith(oldPrefix)
+              ? { ...entry, path: newPrefix + entry.path.slice(oldPrefix.length) }
+              : entry
+          )
+        );
+      }
+      childrenMap.clear();
+      for (const [k, v] of remapped.entries()) childrenMap.set(k, v);
+      dirMtimeMap.clear();
+    }
+
+    // Refresh parent directory listing immediately
+    const parentDir = oldPath.slice(0, Math.max(1, oldPath.lastIndexOf("/")));
+    if (childrenMap.has(parentDir)) {
+      try {
+        const listRes = await callTool<ListDirResult>("ft_list_dir", {
+          mode,
+          path: parentDir,
+          showHidden: persisted.showHidden,
+          ...(mode === "remote" && activeRemote ? { remote: activeRemote } : {}),
+        });
+        childrenMap.set(parentDir, listRes.entries || []);
+        if (parentDir === rootPath) {
+          totalRootCount = listRes.totalCount;
+          rootTruncated = listRes.truncated;
+        }
+      } catch {
+        // watcher will catch up if needed
+      }
+    }
+
+    closeRenameModal();
+    renderTree();
+    renderTreeHeaderAndFooter();
+    if (tabsUpdated) {
+      syncLegacyFileAliases();
+      renderPreview();
+      scheduleSaveWorkspaceSnapshot();
+    }
+    showToast(tr("renameSuccess", { name: res.name }));
+  } catch (err) {
+    if (renameModalState) {
+      renameModalState.submitting = false;
+      renameModalState.error = err instanceof Error ? err.message : String(err);
+      renderRenameModal();
+    }
   }
 }
 
@@ -7150,6 +7396,43 @@ function bindEvents(): void {
           const hk = actionEl.dataset.hostKey;
           const p = actionEl.dataset.path;
           if (hk && p) void removeHostPinnedProject(hk, p);
+          return;
+        }
+        case "ctx-rename": {
+          const st = ctxMenuState;
+          closeContextMenu();
+          if (st) openRenameModal(st.path, st.name, st.isDir);
+          return;
+        }
+        case "close-rename-modal":
+          closeRenameModal();
+          return;
+        case "submit-rename":
+          void submitRenameModal();
+          return;
+        case "ctx-copy-name": {
+          const st = ctxMenuState;
+          closeContextMenu();
+          if (st) void copyText(st.name, tr("copiedName"));
+          return;
+        }
+        case "ctx-copy-relpath": {
+          const st = ctxMenuState;
+          closeContextMenu();
+          if (st) {
+            const base = rootPath.replace(/\/+$/, "") + "/";
+            const rel = st.path.startsWith(base) ? st.path.slice(base.length) : st.name;
+            void copyText(rel, tr("copiedRelPath"));
+          }
+          return;
+        }
+        case "wb-scroll-tabs": {
+          const grp = actionEl.dataset.grp === "1" ? "1" : "0";
+          const dir = actionEl.dataset.dir === "-1" ? -1 : 1;
+          const strip = document.getElementById(`ft-wb-tabs-${grp}`);
+          if (strip) {
+            strip.scrollBy({ left: dir * 180, behavior: "smooth" });
+          }
           return;
         }
         case "ctx-file-info": {
@@ -8381,6 +8664,22 @@ function bindEvents(): void {
     }
   });
 
+  rootEl.addEventListener(
+    "wheel",
+    (ev) => {
+      const strip = (ev.target as HTMLElement | null)?.closest<HTMLElement>(
+        ".wb-tabs-left, .ft-inst-tabs"
+      );
+      if (!strip || strip.scrollWidth <= strip.clientWidth + 1) return;
+      const delta = Math.abs(ev.deltaX) > Math.abs(ev.deltaY) ? ev.deltaX : ev.deltaY;
+      if (delta !== 0) {
+        strip.scrollLeft += delta;
+        ev.preventDefault();
+      }
+    },
+    { passive: false }
+  );
+
   document.addEventListener("mousedown", (ev) => {
     const target = ev.target as HTMLElement | null;
     if (ctxMenuState && (!target || !target.closest("#ft-ctx-menu"))) {
@@ -8389,15 +8688,27 @@ function bindEvents(): void {
     if (fileInfoModalState && target && target.id === "ft-info-modal") {
       closeFileInfoModal();
     }
+    if (renameModalState && !renameModalState.submitting && target && target.id === "ft-rename-modal") {
+      closeRenameModal();
+    }
     if (updateModalOpen && !updateApplying && target && target.id === "ft-update-modal") {
       closeUpdateModal();
     }
   });
 
   document.addEventListener("keydown", (ev) => {
+    if (ev.key === "Enter" && renameModalState && !renameModalState.submitting) {
+      const active = document.activeElement as HTMLElement | null;
+      if (active && active.id === "ft-rename-input") {
+        ev.preventDefault();
+        void submitRenameModal();
+        return;
+      }
+    }
     if (ev.key === "Escape") {
       if (ctxMenuState) closeContextMenu();
       if (fileInfoModalState) closeFileInfoModal();
+      if (renameModalState && !renameModalState.submitting) closeRenameModal();
       if (updateModalOpen && !updateApplying) closeUpdateModal();
     }
   });

@@ -20,10 +20,10 @@ import type {
 
 const MAX_DIR_ENTRIES = 1500;
 const MAX_SEARCH_HITS = 200;
-const DEFAULT_MAX_BYTES = 256 * 1024;
-const MAX_NOTEBOOK_BYTES = 2 * 1024 * 1024;
-const MAX_IMAGE_BYTES = 3 * 1024 * 1024;
-const MAX_PDF_BYTES = 10 * 1024 * 1024;
+const DEFAULT_MAX_BYTES = 1024 * 1024;
+const MAX_NOTEBOOK_BYTES = 25 * 1024 * 1024;
+const MAX_IMAGE_BYTES = 12 * 1024 * 1024;
+const MAX_PDF_BYTES = 25 * 1024 * 1024;
 
 const IMAGE_MIMES: Record<string, string> = {
   ".png": "image/png",
@@ -31,6 +31,8 @@ const IMAGE_MIMES: Record<string, string> = {
   ".jpeg": "image/jpeg",
   ".gif": "image/gif",
   ".webp": "image/webp",
+  ".bmp": "image/bmp",
+  ".avif": "image/avif",
   ".svg": "image/svg+xml",
   ".ico": "image/x-icon",
 };
@@ -121,7 +123,7 @@ export function runSshScript(
   script: string,
   scriptArgs: string[],
   timeoutMs = 15000,
-  maxBuffer = 20 * 1024 * 1024
+  maxBuffer = 64 * 1024 * 1024
 ): Promise<{ stdout: string; stderr: string }> {
   const { sshArgs, destination } = buildSshBaseArgs(target, false);
 
@@ -516,6 +518,9 @@ export const REMOTE_READ_SCRIPT = [
   '    ".jpeg": "image/jpeg",',
   '    ".gif": "image/gif",',
   '    ".webp": "image/webp",',
+  '    ".bmp": "image/bmp",',
+  '    ".avif": "image/avif",',
+  '    ".svg": "image/svg+xml",',
   '    ".ico": "image/x-icon",',
   '}',
   '',
@@ -552,26 +557,104 @@ export const REMOTE_READ_SCRIPT = [
   'if ext in img_mimes and size <= max_image:',
   '    with open(target, "rb") as f:',
   '        data = f.read()',
-  '    print(json.dumps({',
-  '        "path": target,',
-  '        "name": name,',
-  '        "size": size,',
-  '        "mtimeMs": int(st.st_mtime * 1000),',
-  '        "isBinary": True,',
-  '        "isImage": True,',
-  '        "mimeType": img_mimes[ext],',
-  '        "dataUrl": "data:" + img_mimes[ext] + ";base64," + base64.b64encode(data).decode("ascii"),',
-  '        "truncated": False,',
-  '    }))',
+  '    if ext == ".svg":',
+  '        txt = data.decode("utf-8", errors="replace").lstrip("\\ufeff")',
+  '        print(json.dumps({',
+  '            "path": target,',
+  '            "name": name,',
+  '            "size": size,',
+  '            "mtimeMs": int(st.st_mtime * 1000),',
+  '            "isBinary": False,',
+  '            "isImage": True,',
+  '            "mimeType": img_mimes[ext],',
+  '            "dataUrl": "data:" + img_mimes[ext] + ";base64," + base64.b64encode(data).decode("ascii"),',
+  '            "content": txt,',
+  '            "truncated": False,',
+  '            "lineCount": 0 if txt == "" else len(txt.splitlines()),',
+  '        }))',
+  '    else:',
+  '        print(json.dumps({',
+  '            "path": target,',
+  '            "name": name,',
+  '            "size": size,',
+  '            "mtimeMs": int(st.st_mtime * 1000),',
+  '            "isBinary": True,',
+  '            "isImage": True,',
+  '            "mimeType": img_mimes[ext],',
+  '            "dataUrl": "data:" + img_mimes[ext] + ";base64," + base64.b64encode(data).decode("ascii"),',
+  '            "truncated": False,',
+  '        }))',
   '    sys.exit(0)',
   '',
   'is_nb = ext == ".ipynb"',
-  'cap = max(max_bytes, 2 * 1024 * 1024) if is_nb else max_bytes',
-  'with open(target, "rb") as f:',
-  '    raw = f.read(cap)',
+  'if is_nb:',
+  '    if size <= max_bytes:',
+  '        with open(target, "rb") as f:',
+  '            raw = f.read()',
+  '        text = raw.decode("utf-8", errors="replace").lstrip("\\ufeff")',
+  '        print(json.dumps({',
+  '            "path": target,',
+  '            "name": name,',
+  '            "size": size,',
+  '            "mtimeMs": int(st.st_mtime * 1000),',
+  '            "isBinary": False,',
+  '            "isImage": False,',
+  '            "isNotebook": True,',
+  '            "content": text,',
+  '            "truncated": False,',
+  '            "lineCount": 0 if text == "" else len(text.splitlines()),',
+  '        }))',
+  '        sys.exit(0)',
+  '    elif size <= 120 * 1024 * 1024:',
+  '        with open(target, "rb") as f:',
+  '            doc = json.loads(f.read().decode("utf-8", errors="replace").lstrip("\\ufeff"))',
+  '        for cell in (doc.get("cells") or []):',
+  '            for out in (cell.get("outputs") or []):',
+  '                d = out.get("data")',
+  '                if isinstance(d, dict):',
+  '                    for mime in list(d.keys()):',
+  '                        v = d[mime]',
+  '                        s = "".join(v) if isinstance(v, list) else (v if isinstance(v, str) else "")',
+  '                        if len(s) > 128 * 1024:',
+  '                            del d[mime]',
+  '                            if "text/plain" not in d:',
+  '                                d["text/plain"] = [f"[输出过大 ({len(s)//1024} KB {mime})，已折叠以保证快速预览，原始文件未修改]"]',
+  '                t = out.get("text")',
+  '                if t:',
+  '                    ts = "".join(t) if isinstance(t, list) else str(t)',
+  '                    if len(ts) > 256 * 1024:',
+  '                        out["text"] = [ts[:65536] + f"\\n… [输出已截断，原始长度 {len(ts)//1024} KB]"]',
+  '        compacted = json.dumps(doc)',
+  '        print(json.dumps({',
+  '            "path": target,',
+  '            "name": name,',
+  '            "size": size,',
+  '            "mtimeMs": int(st.st_mtime * 1000),',
+  '            "isBinary": False,',
+  '            "isImage": False,',
+  '            "isNotebook": True,',
+  '            "content": compacted,',
+  '            "truncated": True,',
+  '            "lineCount": len(compacted.splitlines()),',
+  '        }))',
+  '        sys.exit(0)',
+  '    else:',
+  '        sys.stderr.write(f"Notebook too large ({size // (1024*1024)} MB > 120 MB limit)\\n")',
+  '        sys.exit(2)',
   '',
-  'sample = raw[:8192]',
-  'is_binary = (b"\\x00" in sample)',
+  'with open(target, "rb") as f:',
+  '    raw = f.read(max_bytes)',
+  '',
+  'is_binary = False',
+  'if raw[:2] == b"\\xff\\xfe":',
+  '    text = raw[2:].decode("utf-16-le", errors="replace")',
+  'elif raw[:2] == b"\\xfe\\xff":',
+  '    text = raw[2:].decode("utf-16-be", errors="replace")',
+  'else:',
+  '    sample = raw[:8192]',
+  '    is_binary = (b"\\x00" in sample)',
+  '    text = "" if is_binary else raw.decode("utf-8", errors="replace").lstrip("\\ufeff")',
+  '',
   'if is_binary:',
   '    print(json.dumps({',
   '        "path": target,',
@@ -584,7 +667,6 @@ export const REMOTE_READ_SCRIPT = [
   '    }))',
   '    sys.exit(0)',
   '',
-  'text = raw.decode("utf-8", errors="replace")',
   'print(json.dumps({',
   '    "path": target,',
   '    "name": name,',
@@ -592,7 +674,7 @@ export const REMOTE_READ_SCRIPT = [
   '    "mtimeMs": int(st.st_mtime * 1000),',
   '    "isBinary": False,',
   '    "isImage": ext == ".svg",',
-  '    "isNotebook": is_nb,',
+  '    "isNotebook": False,',
   '    "content": text,',
   '    "truncated": size > len(raw),',
   '    "lineCount": 0 if text == "" else len(text.splitlines()),',
@@ -618,13 +700,13 @@ export async function readRemoteFile(
   const isNotebook = remotePath.toLowerCase().endsWith(".ipynb");
   const clamped = isNotebook
     ? MAX_NOTEBOOK_BYTES
-    : Math.max(1024, Math.min(maxBytes, 512 * 1024));
+    : Math.max(1024, Math.min(maxBytes, 2 * 1024 * 1024));
   const { stdout } = await runSshScript(
     target,
     REMOTE_READ_SCRIPT,
     [remotePath, String(clamped), String(MAX_IMAGE_BYTES), String(MAX_PDF_BYTES)],
-    25000,
-    24 * 1024 * 1024
+    45000,
+    64 * 1024 * 1024
   );
 
   if (stdout.startsWith("{")) {
@@ -1061,4 +1143,39 @@ export async function getRemoteFileInfo(
     host: target.host,
     ...parsed,
   };
+}
+
+const REMOTE_RENAME_SCRIPT = [
+  'OLD="$1"',
+  'NEWNAME="$2"',
+  'if [ "${OLD#~/}" != "$OLD" ]; then OLD="$HOME/${OLD#~/}"; fi',
+  'python3 - "$OLD" "$NEWNAME" <<\'PYEOF\'',
+  'import json, os, sys',
+  'old_path = os.path.abspath(os.path.expanduser(sys.argv[1]))',
+  'new_name = sys.argv[2].strip()',
+  'if not new_name or new_name in (".", "..") or "/" in new_name or "\\\\" in new_name or "\\x00" in new_name:',
+  '    sys.stderr.write("Invalid filename\\n")',
+  '    sys.exit(2)',
+  'parent = os.path.dirname(old_path)',
+  'new_path = os.path.join(parent, new_name)',
+  'if new_path != old_path:',
+  '    if os.path.lexists(new_path):',
+  '        sys.stderr.write("Target already exists: " + new_name + "\\n")',
+  '        sys.exit(3)',
+  '    os.rename(old_path, new_path)',
+  'print(json.dumps({"ok": True, "oldPath": old_path, "newPath": new_path, "name": new_name}))',
+  'PYEOF',
+].join("\n");
+
+export async function renameRemotePath(
+  target: RemoteTarget,
+  remotePath: string,
+  newName: string
+): Promise<{ ok: boolean; oldPath: string; newPath: string; name: string }> {
+  const trimmed = newName.trim();
+  if (!trimmed || trimmed === "." || trimmed === ".." || /[/\\\0]/.test(trimmed)) {
+    throw new Error("无效的文件名（不能包含 / \\ 或为空）");
+  }
+  const { stdout } = await runSshScript(target, REMOTE_RENAME_SCRIPT, [remotePath, trimmed], 10000);
+  return JSON.parse(stdout.trim()) as { ok: boolean; oldPath: string; newPath: string; name: string };
 }

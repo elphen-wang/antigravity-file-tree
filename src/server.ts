@@ -18,6 +18,7 @@ import {
   getQuickRoots,
   listLocalDir,
   readLocalFile,
+  renameLocalPath,
   searchLocalTree,
   stageLocalUpload,
   statLocalFiles,
@@ -29,6 +30,7 @@ import {
   getRemoteFileInfo,
   listRemoteDir,
   readRemoteFile,
+  renameRemotePath,
   searchRemoteTree,
   stageRemoteUpload,
   statRemoteFiles,
@@ -419,7 +421,7 @@ registerAppTool(
 const readFileSchema = z.object({
   mode: z.enum(["local", "remote"]),
   path: z.string().min(1),
-  maxBytes: z.number().int().min(1024).max(512 * 1024).optional(),
+  maxBytes: z.number().int().min(1024).max(4 * 1024 * 1024).optional(),
   remote: remoteTargetSchema.optional(),
 });
 
@@ -500,6 +502,46 @@ const fileInfoSchema = z.object({
   path: z.string().min(1),
   remote: remoteTargetSchema.optional(),
 });
+
+const renamePathSchema = z.object({
+  mode: z.enum(["local", "remote"]),
+  path: z.string().min(1),
+  newName: z.string().min(1).max(255),
+  remote: remoteTargetSchema.optional(),
+});
+
+registerAppTool(
+  server,
+  "ft_rename_path",
+  {
+    title: "Rename file or directory",
+    description: "Safely rename a local or remote file or folder without overwriting existing entries.",
+    inputSchema: renamePathSchema,
+    _meta: APP_ONLY_META,
+  },
+  async ({ mode, path: targetPath, newName, remote }: z.infer<typeof renamePathSchema>) => {
+    try {
+      const result =
+        mode === "local"
+          ? await renameLocalPath(targetPath, newName)
+          : (() => {
+              if (!remote?.host) throw new Error("Remote SSH host is required");
+              return renameRemotePath(remote, targetPath, newName);
+            })();
+      return appJsonResult(await result);
+    } catch (err) {
+      return {
+        isError: true,
+        content: [
+          {
+            type: "text",
+            text: err instanceof Error ? err.message : String(err),
+          },
+        ],
+      };
+    }
+  }
+);
 
 const pdfAssetSchema = z.object({
   kind: z.enum(["cMapUrl", "standardFontDataUrl"]),

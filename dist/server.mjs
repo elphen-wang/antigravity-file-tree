@@ -36683,10 +36683,11 @@ import * as os from "node:os";
 var MAX_DIR_ENTRIES = 1500;
 var MAX_SEARCH_HITS = 200;
 var MAX_SEARCH_DIRS_VISITED = 2500;
-var DEFAULT_MAX_BYTES = 256 * 1024;
-var MAX_NOTEBOOK_BYTES = 2 * 1024 * 1024;
-var MAX_IMAGE_BYTES = 3 * 1024 * 1024;
-var MAX_PDF_BYTES = 10 * 1024 * 1024;
+var DEFAULT_MAX_BYTES = 1024 * 1024;
+var MAX_NOTEBOOK_BYTES = 25 * 1024 * 1024;
+var MAX_NOTEBOOK_RAW_READ = 120 * 1024 * 1024;
+var MAX_IMAGE_BYTES = 12 * 1024 * 1024;
+var MAX_PDF_BYTES = 25 * 1024 * 1024;
 var IGNORED_SEARCH_DIRS = /* @__PURE__ */ new Set([
   ".git",
   "node_modules",
@@ -36707,9 +36708,65 @@ var IMAGE_MIMES = {
   ".jpeg": "image/jpeg",
   ".gif": "image/gif",
   ".webp": "image/webp",
+  ".bmp": "image/bmp",
+  ".avif": "image/avif",
   ".svg": "image/svg+xml",
   ".ico": "image/x-icon"
 };
+function compactOversizedNotebookJson(rawText) {
+  const cleaned = rawText.replace(/^\uFEFF/, "");
+  const doc = JSON.parse(cleaned);
+  if (Array.isArray(doc.cells)) {
+    for (const cell of doc.cells) {
+      if (!Array.isArray(cell?.outputs)) continue;
+      for (const out of cell.outputs) {
+        const data = out?.data;
+        if (data && typeof data === "object") {
+          for (const mime of Object.keys(data)) {
+            const val = data[mime];
+            const str = Array.isArray(val) ? val.join("") : typeof val === "string" ? val : "";
+            if (str.length > 128 * 1024) {
+              delete data[mime];
+              if (!data["text/plain"]) {
+                data["text/plain"] = [
+                  `[\u8F93\u51FA\u8FC7\u5927 (${Math.round(str.length / 1024)} KB ${mime})\uFF0C\u5DF2\u6298\u53E0\u4EE5\u4FDD\u8BC1\u5FEB\u901F\u9884\u89C8\uFF0C\u539F\u59CB\u6587\u4EF6\u672A\u4FEE\u6539]`
+                ];
+              }
+            }
+          }
+        }
+        if (out?.text) {
+          const txt = Array.isArray(out.text) ? out.text.join("") : String(out.text);
+          if (txt.length > 256 * 1024) {
+            out.text = [
+              txt.slice(0, 64 * 1024) + `
+\u2026 [\u8F93\u51FA\u5DF2\u622A\u65AD\uFF0C\u539F\u59CB\u957F\u5EA6 ${Math.round(txt.length / 1024)} KB]`
+            ];
+          }
+        }
+      }
+    }
+  }
+  return JSON.stringify(doc);
+}
+function decodeTextBuffer(slice) {
+  if (slice.length >= 2 && slice[0] === 255 && slice[1] === 254) {
+    return { text: slice.subarray(2).toString("utf16le"), isBinary: false };
+  }
+  if (slice.length >= 2 && slice[0] === 254 && slice[1] === 255) {
+    const swapped = Buffer.alloc(slice.length - 2);
+    for (let i = 2; i + 1 < slice.length; i += 2) {
+      swapped[i - 2] = slice[i + 1];
+      swapped[i - 1] = slice[i];
+    }
+    return { text: swapped.toString("utf16le"), isBinary: false };
+  }
+  const sample = slice.subarray(0, Math.min(8192, slice.length));
+  if (sample.includes(0)) {
+    return { text: "", isBinary: true };
+  }
+  return { text: slice.toString("utf8").replace(/^\uFEFF/, ""), isBinary: false };
+}
 function detectLanguage(filePath) {
   const base = path.basename(filePath).toLowerCase();
   if (base === "dockerfile") return "dockerfile";
@@ -36896,8 +36953,26 @@ async function readLocalFile(inputPath, maxBytes = DEFAULT_MAX_BYTES) {
       truncated: true
     };
   }
-  if (imageMime && ext !== ".svg" && st.size <= MAX_IMAGE_BYTES) {
+  if (imageMime && st.size <= MAX_IMAGE_BYTES) {
     const buf2 = await fs.readFile(resolved);
+    if (ext === ".svg") {
+      const content = buf2.toString("utf8").replace(/^\uFEFF/, "");
+      return {
+        mode: "local",
+        path: resolved,
+        name,
+        size: st.size,
+        mtimeMs: st.mtimeMs,
+        isBinary: false,
+        isImage: true,
+        mimeType: imageMime,
+        dataUrl: `data:${imageMime};base64,${buf2.toString("base64")}`,
+        content,
+        truncated: false,
+        lineCount: content === "" ? 0 : content.split(/\r?\n/).length,
+        language: "xml"
+      };
+    }
     return {
       mode: "local",
       path: resolved,
@@ -36912,16 +36987,56 @@ async function readLocalFile(inputPath, maxBytes = DEFAULT_MAX_BYTES) {
     };
   }
   const isNotebook = ext === ".ipynb";
-  const effectiveCap = isNotebook ? MAX_NOTEBOOK_BYTES : Math.max(1024, Math.min(maxBytes, 512 * 1024));
+  if (isNotebook) {
+    if (st.size <= MAX_NOTEBOOK_BYTES) {
+      const rawBuf = await fs.readFile(resolved);
+      const content = rawBuf.toString("utf8").replace(/^\uFEFF/, "");
+      return {
+        mode: "local",
+        path: resolved,
+        name,
+        size: st.size,
+        mtimeMs: st.mtimeMs,
+        isBinary: false,
+        isImage: false,
+        isNotebook: true,
+        content,
+        truncated: false,
+        lineCount: content === "" ? 0 : content.split(/\r?\n/).length,
+        language: "ipynb"
+      };
+    }
+    if (st.size <= MAX_NOTEBOOK_RAW_READ) {
+      const rawBuf = await fs.readFile(resolved);
+      const compacted = compactOversizedNotebookJson(rawBuf.toString("utf8"));
+      return {
+        mode: "local",
+        path: resolved,
+        name,
+        size: st.size,
+        mtimeMs: st.mtimeMs,
+        isBinary: false,
+        isImage: false,
+        isNotebook: true,
+        content: compacted,
+        truncated: true,
+        lineCount: compacted.split(/\r?\n/).length,
+        language: "ipynb"
+      };
+    }
+    throw new Error(
+      `Notebook \u6587\u4EF6\u8FC7\u5927 (${(st.size / 1024 / 1024).toFixed(1)} MB > 120 MB \u4E0A\u9650)\uFF0C\u8BF7\u5148\u6E05\u7406\u8F93\u51FA\u6216\u62C6\u5206`
+    );
+  }
+  const effectiveCap = Math.max(1024, Math.min(maxBytes, 2 * 1024 * 1024));
   const readLen = Math.min(st.size, effectiveCap);
   const fh = await fs.open(resolved, "r");
   const buf = Buffer.alloc(readLen);
   try {
     const { bytesRead } = await fh.read(buf, 0, readLen, 0);
     const slice = buf.subarray(0, bytesRead);
-    const sample = slice.subarray(0, Math.min(8192, bytesRead));
-    const isBinary = sample.includes(0);
-    if (isBinary) {
+    const decoded = decodeTextBuffer(slice);
+    if (decoded.isBinary) {
       return {
         mode: "local",
         path: resolved,
@@ -36934,7 +37049,7 @@ async function readLocalFile(inputPath, maxBytes = DEFAULT_MAX_BYTES) {
         truncated: st.size > bytesRead
       };
     }
-    const content = slice.toString("utf8");
+    const content = decoded.text;
     return {
       mode: "local",
       path: resolved,
@@ -36943,12 +37058,12 @@ async function readLocalFile(inputPath, maxBytes = DEFAULT_MAX_BYTES) {
       mtimeMs: st.mtimeMs,
       isBinary: false,
       isImage: ext === ".svg",
-      isNotebook,
+      isNotebook: false,
       mimeType: imageMime,
       content,
       truncated: st.size > bytesRead,
       lineCount: content === "" ? 0 : content.split(/\r?\n/).length,
-      language: isNotebook ? "ipynb" : detectLanguage(resolved)
+      language: detectLanguage(resolved)
     };
   } finally {
     await fh.close();
@@ -37139,6 +37254,26 @@ async function getLocalFileInfo(inputPath) {
     childCount
   };
 }
+async function renameLocalPath(inputPath, newName) {
+  const trimmed = newName.trim();
+  if (!trimmed || trimmed === "." || trimmed === ".." || /[/\\\0]/.test(trimmed)) {
+    throw new Error("\u65E0\u6548\u7684\u6587\u4EF6\u540D\uFF08\u4E0D\u80FD\u5305\u542B / \\ \u6216\u4E3A\u7A7A\uFF09");
+  }
+  const oldPath = expandLocalPath(inputPath);
+  const parentDir = path.dirname(oldPath);
+  const newPath = path.join(parentDir, trimmed);
+  if (newPath === oldPath) {
+    return { ok: true, oldPath, newPath, name: trimmed };
+  }
+  try {
+    await fs.lstat(newPath);
+    throw new Error(`\u76EE\u6807\u540D\u79F0\u5DF2\u5B58\u5728\uFF1A${trimmed}`);
+  } catch (err) {
+    if (err instanceof Error && err.message.startsWith("\u76EE\u6807\u540D\u79F0\u5DF2\u5B58\u5728")) throw err;
+  }
+  await fs.rename(oldPath, newPath);
+  return { ok: true, oldPath, newPath, name: trimmed };
+}
 
 // src/ssh.ts
 import { execFile } from "node:child_process";
@@ -37148,16 +37283,18 @@ import * as os2 from "node:os";
 import * as path2 from "node:path";
 var MAX_DIR_ENTRIES2 = 1500;
 var MAX_SEARCH_HITS2 = 200;
-var DEFAULT_MAX_BYTES2 = 256 * 1024;
-var MAX_NOTEBOOK_BYTES2 = 2 * 1024 * 1024;
-var MAX_IMAGE_BYTES2 = 3 * 1024 * 1024;
-var MAX_PDF_BYTES2 = 10 * 1024 * 1024;
+var DEFAULT_MAX_BYTES2 = 1024 * 1024;
+var MAX_NOTEBOOK_BYTES2 = 25 * 1024 * 1024;
+var MAX_IMAGE_BYTES2 = 12 * 1024 * 1024;
+var MAX_PDF_BYTES2 = 25 * 1024 * 1024;
 var IMAGE_MIMES2 = {
   ".png": "image/png",
   ".jpg": "image/jpeg",
   ".jpeg": "image/jpeg",
   ".gif": "image/gif",
   ".webp": "image/webp",
+  ".bmp": "image/bmp",
+  ".avif": "image/avif",
   ".svg": "image/svg+xml",
   ".ico": "image/x-icon"
 };
@@ -37222,7 +37359,7 @@ function buildSshBaseArgs(target, interactive = false) {
   if (identityFile) sshArgs.push("-i", identityFile);
   return { sshArgs, destination, controlPath };
 }
-function runSshScript(target, script, scriptArgs, timeoutMs = 15e3, maxBuffer = 20 * 1024 * 1024) {
+function runSshScript(target, script, scriptArgs, timeoutMs = 15e3, maxBuffer = 64 * 1024 * 1024) {
   const { sshArgs, destination } = buildSshBaseArgs(target, false);
   const remoteCmd = [
     "sh",
@@ -37564,6 +37701,9 @@ var REMOTE_READ_SCRIPT = [
   '    ".jpeg": "image/jpeg",',
   '    ".gif": "image/gif",',
   '    ".webp": "image/webp",',
+  '    ".bmp": "image/bmp",',
+  '    ".avif": "image/avif",',
+  '    ".svg": "image/svg+xml",',
   '    ".ico": "image/x-icon",',
   "}",
   "",
@@ -37600,26 +37740,104 @@ var REMOTE_READ_SCRIPT = [
   "if ext in img_mimes and size <= max_image:",
   '    with open(target, "rb") as f:',
   "        data = f.read()",
-  "    print(json.dumps({",
-  '        "path": target,',
-  '        "name": name,',
-  '        "size": size,',
-  '        "mtimeMs": int(st.st_mtime * 1000),',
-  '        "isBinary": True,',
-  '        "isImage": True,',
-  '        "mimeType": img_mimes[ext],',
-  '        "dataUrl": "data:" + img_mimes[ext] + ";base64," + base64.b64encode(data).decode("ascii"),',
-  '        "truncated": False,',
-  "    }))",
+  '    if ext == ".svg":',
+  '        txt = data.decode("utf-8", errors="replace").lstrip("\\ufeff")',
+  "        print(json.dumps({",
+  '            "path": target,',
+  '            "name": name,',
+  '            "size": size,',
+  '            "mtimeMs": int(st.st_mtime * 1000),',
+  '            "isBinary": False,',
+  '            "isImage": True,',
+  '            "mimeType": img_mimes[ext],',
+  '            "dataUrl": "data:" + img_mimes[ext] + ";base64," + base64.b64encode(data).decode("ascii"),',
+  '            "content": txt,',
+  '            "truncated": False,',
+  '            "lineCount": 0 if txt == "" else len(txt.splitlines()),',
+  "        }))",
+  "    else:",
+  "        print(json.dumps({",
+  '            "path": target,',
+  '            "name": name,',
+  '            "size": size,',
+  '            "mtimeMs": int(st.st_mtime * 1000),',
+  '            "isBinary": True,',
+  '            "isImage": True,',
+  '            "mimeType": img_mimes[ext],',
+  '            "dataUrl": "data:" + img_mimes[ext] + ";base64," + base64.b64encode(data).decode("ascii"),',
+  '            "truncated": False,',
+  "        }))",
   "    sys.exit(0)",
   "",
   'is_nb = ext == ".ipynb"',
-  "cap = max(max_bytes, 2 * 1024 * 1024) if is_nb else max_bytes",
-  'with open(target, "rb") as f:',
-  "    raw = f.read(cap)",
+  "if is_nb:",
+  "    if size <= max_bytes:",
+  '        with open(target, "rb") as f:',
+  "            raw = f.read()",
+  '        text = raw.decode("utf-8", errors="replace").lstrip("\\ufeff")',
+  "        print(json.dumps({",
+  '            "path": target,',
+  '            "name": name,',
+  '            "size": size,',
+  '            "mtimeMs": int(st.st_mtime * 1000),',
+  '            "isBinary": False,',
+  '            "isImage": False,',
+  '            "isNotebook": True,',
+  '            "content": text,',
+  '            "truncated": False,',
+  '            "lineCount": 0 if text == "" else len(text.splitlines()),',
+  "        }))",
+  "        sys.exit(0)",
+  "    elif size <= 120 * 1024 * 1024:",
+  '        with open(target, "rb") as f:',
+  '            doc = json.loads(f.read().decode("utf-8", errors="replace").lstrip("\\ufeff"))',
+  '        for cell in (doc.get("cells") or []):',
+  '            for out in (cell.get("outputs") or []):',
+  '                d = out.get("data")',
+  "                if isinstance(d, dict):",
+  "                    for mime in list(d.keys()):",
+  "                        v = d[mime]",
+  '                        s = "".join(v) if isinstance(v, list) else (v if isinstance(v, str) else "")',
+  "                        if len(s) > 128 * 1024:",
+  "                            del d[mime]",
+  '                            if "text/plain" not in d:',
+  '                                d["text/plain"] = [f"[\u8F93\u51FA\u8FC7\u5927 ({len(s)//1024} KB {mime})\uFF0C\u5DF2\u6298\u53E0\u4EE5\u4FDD\u8BC1\u5FEB\u901F\u9884\u89C8\uFF0C\u539F\u59CB\u6587\u4EF6\u672A\u4FEE\u6539]"]',
+  '                t = out.get("text")',
+  "                if t:",
+  '                    ts = "".join(t) if isinstance(t, list) else str(t)',
+  "                    if len(ts) > 256 * 1024:",
+  '                        out["text"] = [ts[:65536] + f"\\n\u2026 [\u8F93\u51FA\u5DF2\u622A\u65AD\uFF0C\u539F\u59CB\u957F\u5EA6 {len(ts)//1024} KB]"]',
+  "        compacted = json.dumps(doc)",
+  "        print(json.dumps({",
+  '            "path": target,',
+  '            "name": name,',
+  '            "size": size,',
+  '            "mtimeMs": int(st.st_mtime * 1000),',
+  '            "isBinary": False,',
+  '            "isImage": False,',
+  '            "isNotebook": True,',
+  '            "content": compacted,',
+  '            "truncated": True,',
+  '            "lineCount": len(compacted.splitlines()),',
+  "        }))",
+  "        sys.exit(0)",
+  "    else:",
+  '        sys.stderr.write(f"Notebook too large ({size // (1024*1024)} MB > 120 MB limit)\\n")',
+  "        sys.exit(2)",
   "",
-  "sample = raw[:8192]",
-  'is_binary = (b"\\x00" in sample)',
+  'with open(target, "rb") as f:',
+  "    raw = f.read(max_bytes)",
+  "",
+  "is_binary = False",
+  'if raw[:2] == b"\\xff\\xfe":',
+  '    text = raw[2:].decode("utf-16-le", errors="replace")',
+  'elif raw[:2] == b"\\xfe\\xff":',
+  '    text = raw[2:].decode("utf-16-be", errors="replace")',
+  "else:",
+  "    sample = raw[:8192]",
+  '    is_binary = (b"\\x00" in sample)',
+  '    text = "" if is_binary else raw.decode("utf-8", errors="replace").lstrip("\\ufeff")',
+  "",
   "if is_binary:",
   "    print(json.dumps({",
   '        "path": target,',
@@ -37632,7 +37850,6 @@ var REMOTE_READ_SCRIPT = [
   "    }))",
   "    sys.exit(0)",
   "",
-  'text = raw.decode("utf-8", errors="replace")',
   "print(json.dumps({",
   '    "path": target,',
   '    "name": name,',
@@ -37640,7 +37857,7 @@ var REMOTE_READ_SCRIPT = [
   '    "mtimeMs": int(st.st_mtime * 1000),',
   '    "isBinary": False,',
   '    "isImage": ext == ".svg",',
-  '    "isNotebook": is_nb,',
+  '    "isNotebook": False,',
   '    "content": text,',
   '    "truncated": size > len(raw),',
   '    "lineCount": 0 if text == "" else len(text.splitlines()),',
@@ -37659,13 +37876,13 @@ var REMOTE_READ_SCRIPT = [
 ].join("\n");
 async function readRemoteFile(target, remotePath, maxBytes = DEFAULT_MAX_BYTES2) {
   const isNotebook = remotePath.toLowerCase().endsWith(".ipynb");
-  const clamped = isNotebook ? MAX_NOTEBOOK_BYTES2 : Math.max(1024, Math.min(maxBytes, 512 * 1024));
+  const clamped = isNotebook ? MAX_NOTEBOOK_BYTES2 : Math.max(1024, Math.min(maxBytes, 2 * 1024 * 1024));
   const { stdout } = await runSshScript(
     target,
     REMOTE_READ_SCRIPT,
     [remotePath, String(clamped), String(MAX_IMAGE_BYTES2), String(MAX_PDF_BYTES2)],
-    25e3,
-    24 * 1024 * 1024
+    45e3,
+    64 * 1024 * 1024
   );
   if (stdout.startsWith("{")) {
     const parsed = JSON.parse(stdout);
@@ -38050,6 +38267,35 @@ async function getRemoteFileInfo(target, remotePath) {
     host: target.host,
     ...parsed
   };
+}
+var REMOTE_RENAME_SCRIPT = [
+  'OLD="$1"',
+  'NEWNAME="$2"',
+  'if [ "${OLD#~/}" != "$OLD" ]; then OLD="$HOME/${OLD#~/}"; fi',
+  `python3 - "$OLD" "$NEWNAME" <<'PYEOF'`,
+  "import json, os, sys",
+  "old_path = os.path.abspath(os.path.expanduser(sys.argv[1]))",
+  "new_name = sys.argv[2].strip()",
+  'if not new_name or new_name in (".", "..") or "/" in new_name or "\\\\" in new_name or "\\x00" in new_name:',
+  '    sys.stderr.write("Invalid filename\\n")',
+  "    sys.exit(2)",
+  "parent = os.path.dirname(old_path)",
+  "new_path = os.path.join(parent, new_name)",
+  "if new_path != old_path:",
+  "    if os.path.lexists(new_path):",
+  '        sys.stderr.write("Target already exists: " + new_name + "\\n")',
+  "        sys.exit(3)",
+  "    os.rename(old_path, new_path)",
+  'print(json.dumps({"ok": True, "oldPath": old_path, "newPath": new_path, "name": new_name}))',
+  "PYEOF"
+].join("\n");
+async function renameRemotePath(target, remotePath, newName) {
+  const trimmed = newName.trim();
+  if (!trimmed || trimmed === "." || trimmed === ".." || /[/\\\0]/.test(trimmed)) {
+    throw new Error("\u65E0\u6548\u7684\u6587\u4EF6\u540D\uFF08\u4E0D\u80FD\u5305\u542B / \\ \u6216\u4E3A\u7A7A\uFF09");
+  }
+  const { stdout } = await runSshScript(target, REMOTE_RENAME_SCRIPT, [remotePath, trimmed], 1e4);
+  return JSON.parse(stdout.trim());
 }
 
 // src/projects.ts
@@ -40341,7 +40587,7 @@ var bridgePort = 0;
 var bridgeToken = crypto4.randomBytes(24).toString("hex");
 var pendingDockBack = null;
 var activeWindows = /* @__PURE__ */ new Map();
-var MAX_BODY_BYTES = 25 * 1024 * 1024;
+var MAX_BODY_BYTES = 64 * 1024 * 1024;
 function readRequestBody(req) {
   return new Promise((resolve3, reject) => {
     const chunks = [];
@@ -41962,7 +42208,7 @@ registerAppTool(
 var readFileSchema = external_exports.object({
   mode: external_exports.enum(["local", "remote"]),
   path: external_exports.string().min(1),
-  maxBytes: external_exports.number().int().min(1024).max(512 * 1024).optional(),
+  maxBytes: external_exports.number().int().min(1024).max(4 * 1024 * 1024).optional(),
   remote: remoteTargetSchema.optional()
 });
 registerAppTool(
@@ -42036,6 +42282,41 @@ var fileInfoSchema = external_exports.object({
   path: external_exports.string().min(1),
   remote: remoteTargetSchema.optional()
 });
+var renamePathSchema = external_exports.object({
+  mode: external_exports.enum(["local", "remote"]),
+  path: external_exports.string().min(1),
+  newName: external_exports.string().min(1).max(255),
+  remote: remoteTargetSchema.optional()
+});
+registerAppTool(
+  server,
+  "ft_rename_path",
+  {
+    title: "Rename file or directory",
+    description: "Safely rename a local or remote file or folder without overwriting existing entries.",
+    inputSchema: renamePathSchema,
+    _meta: APP_ONLY_META
+  },
+  async ({ mode, path: targetPath, newName, remote }) => {
+    try {
+      const result = mode === "local" ? await renameLocalPath(targetPath, newName) : (() => {
+        if (!remote?.host) throw new Error("Remote SSH host is required");
+        return renameRemotePath(remote, targetPath, newName);
+      })();
+      return appJsonResult(await result);
+    } catch (err) {
+      return {
+        isError: true,
+        content: [
+          {
+            type: "text",
+            text: err instanceof Error ? err.message : String(err)
+          }
+        ]
+      };
+    }
+  }
+);
 var pdfAssetSchema = external_exports.object({
   kind: external_exports.enum(["cMapUrl", "standardFontDataUrl"]),
   filename: external_exports.string().min(1).max(160)

@@ -34,7 +34,7 @@ const bridgeToken = crypto.randomBytes(24).toString("hex");
 let pendingDockBack: DockBackSignal | null = null;
 const activeWindows = new Map<string, StandaloneWindowInfo>();
 
-const MAX_BODY_BYTES = 25 * 1024 * 1024;
+const MAX_BODY_BYTES = 64 * 1024 * 1024;
 
 function readRequestBody(req: http.IncomingMessage): Promise<string> {
   return new Promise((resolve, reject) => {

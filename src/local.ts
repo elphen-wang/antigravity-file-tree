@@ -18,10 +18,11 @@ import type {
 const MAX_DIR_ENTRIES = 1500;
 const MAX_SEARCH_HITS = 200;
 const MAX_SEARCH_DIRS_VISITED = 2500;
-const DEFAULT_MAX_BYTES = 256 * 1024;
-const MAX_NOTEBOOK_BYTES = 2 * 1024 * 1024;
-const MAX_IMAGE_BYTES = 3 * 1024 * 1024;
-const MAX_PDF_BYTES = 10 * 1024 * 1024;
+const DEFAULT_MAX_BYTES = 1024 * 1024;
+const MAX_NOTEBOOK_BYTES = 25 * 1024 * 1024;
+const MAX_NOTEBOOK_RAW_READ = 120 * 1024 * 1024;
+const MAX_IMAGE_BYTES = 12 * 1024 * 1024;
+const MAX_PDF_BYTES = 25 * 1024 * 1024;
 
 const IGNORED_SEARCH_DIRS = new Set([
   ".git",
@@ -44,9 +45,68 @@ const IMAGE_MIMES: Record<string, string> = {
   ".jpeg": "image/jpeg",
   ".gif": "image/gif",
   ".webp": "image/webp",
+  ".bmp": "image/bmp",
+  ".avif": "image/avif",
   ".svg": "image/svg+xml",
   ".ico": "image/x-icon",
 };
+
+function compactOversizedNotebookJson(rawText: string): string {
+  const cleaned = rawText.replace(/^\uFEFF/, "");
+  const doc = JSON.parse(cleaned) as { cells?: Array<{ outputs?: Array<Record<string, unknown>> }> };
+  if (Array.isArray(doc.cells)) {
+    for (const cell of doc.cells) {
+      if (!Array.isArray(cell?.outputs)) continue;
+      for (const out of cell.outputs) {
+        const data = out?.data as Record<string, unknown> | undefined;
+        if (data && typeof data === "object") {
+          for (const mime of Object.keys(data)) {
+            const val = data[mime];
+            const str = Array.isArray(val) ? val.join("") : typeof val === "string" ? val : "";
+            if (str.length > 128 * 1024) {
+              delete data[mime];
+              if (!data["text/plain"]) {
+                data["text/plain"] = [
+                  `[输出过大 (${Math.round(str.length / 1024)} KB ${mime})，已折叠以保证快速预览，原始文件未修改]`,
+                ];
+              }
+            }
+          }
+        }
+        if (out?.text) {
+          const txt = Array.isArray(out.text) ? out.text.join("") : String(out.text);
+          if (txt.length > 256 * 1024) {
+            out.text = [
+              txt.slice(0, 64 * 1024) +
+                `\n… [输出已截断，原始长度 ${Math.round(txt.length / 1024)} KB]`,
+            ];
+          }
+        }
+      }
+    }
+  }
+  return JSON.stringify(doc);
+}
+
+function decodeTextBuffer(slice: Buffer): { text: string; isBinary: boolean } {
+  // Handle UTF-16 LE/BE BOM text files instead of mistaking NUL bytes for binary
+  if (slice.length >= 2 && slice[0] === 0xff && slice[1] === 0xfe) {
+    return { text: slice.subarray(2).toString("utf16le"), isBinary: false };
+  }
+  if (slice.length >= 2 && slice[0] === 0xfe && slice[1] === 0xff) {
+    const swapped = Buffer.alloc(slice.length - 2);
+    for (let i = 2; i + 1 < slice.length; i += 2) {
+      swapped[i - 2] = slice[i + 1];
+      swapped[i - 1] = slice[i];
+    }
+    return { text: swapped.toString("utf16le"), isBinary: false };
+  }
+  const sample = slice.subarray(0, Math.min(8192, slice.length));
+  if (sample.includes(0)) {
+    return { text: "", isBinary: true };
+  }
+  return { text: slice.toString("utf8").replace(/^\uFEFF/, ""), isBinary: false };
+}
 
 export function detectLanguage(filePath: string): string {
   const base = path.basename(filePath).toLowerCase();
@@ -257,8 +317,26 @@ export async function readLocalFile(
     };
   }
 
-  if (imageMime && ext !== ".svg" && st.size <= MAX_IMAGE_BYTES) {
+  if (imageMime && st.size <= MAX_IMAGE_BYTES) {
     const buf = await fs.readFile(resolved);
+    if (ext === ".svg") {
+      const content = buf.toString("utf8").replace(/^\uFEFF/, "");
+      return {
+        mode: "local",
+        path: resolved,
+        name,
+        size: st.size,
+        mtimeMs: st.mtimeMs,
+        isBinary: false,
+        isImage: true,
+        mimeType: imageMime,
+        dataUrl: `data:${imageMime};base64,${buf.toString("base64")}`,
+        content,
+        truncated: false,
+        lineCount: content === "" ? 0 : content.split(/\r?\n/).length,
+        language: "xml",
+      };
+    }
     return {
       mode: "local",
       path: resolved,
@@ -274,17 +352,58 @@ export async function readLocalFile(
   }
 
   const isNotebook = ext === ".ipynb";
-  const effectiveCap = isNotebook ? MAX_NOTEBOOK_BYTES : Math.max(1024, Math.min(maxBytes, 512 * 1024));
+  if (isNotebook) {
+    if (st.size <= MAX_NOTEBOOK_BYTES) {
+      const rawBuf = await fs.readFile(resolved);
+      const content = rawBuf.toString("utf8").replace(/^\uFEFF/, "");
+      return {
+        mode: "local",
+        path: resolved,
+        name,
+        size: st.size,
+        mtimeMs: st.mtimeMs,
+        isBinary: false,
+        isImage: false,
+        isNotebook: true,
+        content,
+        truncated: false,
+        lineCount: content === "" ? 0 : content.split(/\r?\n/).length,
+        language: "ipynb",
+      };
+    }
+    if (st.size <= MAX_NOTEBOOK_RAW_READ) {
+      const rawBuf = await fs.readFile(resolved);
+      const compacted = compactOversizedNotebookJson(rawBuf.toString("utf8"));
+      return {
+        mode: "local",
+        path: resolved,
+        name,
+        size: st.size,
+        mtimeMs: st.mtimeMs,
+        isBinary: false,
+        isImage: false,
+        isNotebook: true,
+        content: compacted,
+        truncated: true,
+        lineCount: compacted.split(/\r?\n/).length,
+        language: "ipynb",
+      };
+    }
+    throw new Error(
+      `Notebook 文件过大 (${(st.size / 1024 / 1024).toFixed(1)} MB > 120 MB 上限)，请先清理输出或拆分`
+    );
+  }
+
+  const effectiveCap = Math.max(1024, Math.min(maxBytes, 2 * 1024 * 1024));
   const readLen = Math.min(st.size, effectiveCap);
   const fh = await fs.open(resolved, "r");
   const buf = Buffer.alloc(readLen);
   try {
     const { bytesRead } = await fh.read(buf, 0, readLen, 0);
     const slice = buf.subarray(0, bytesRead);
-    const sample = slice.subarray(0, Math.min(8192, bytesRead));
-    const isBinary = sample.includes(0);
+    const decoded = decodeTextBuffer(slice);
 
-    if (isBinary) {
+    if (decoded.isBinary) {
       return {
         mode: "local",
         path: resolved,
@@ -298,7 +417,7 @@ export async function readLocalFile(
       };
     }
 
-    const content = slice.toString("utf8");
+    const content = decoded.text;
     return {
       mode: "local",
       path: resolved,
@@ -307,12 +426,12 @@ export async function readLocalFile(
       mtimeMs: st.mtimeMs,
       isBinary: false,
       isImage: ext === ".svg",
-      isNotebook,
+      isNotebook: false,
       mimeType: imageMime,
       content,
       truncated: st.size > bytesRead,
       lineCount: content === "" ? 0 : content.split(/\r?\n/).length,
-      language: isNotebook ? "ipynb" : detectLanguage(resolved),
+      language: detectLanguage(resolved),
     };
   } finally {
     await fh.close();
@@ -541,4 +660,28 @@ export async function getLocalFileInfo(inputPath: string): Promise<FileInfoResul
     lineCount,
     childCount,
   };
+}
+
+export async function renameLocalPath(
+  inputPath: string,
+  newName: string
+): Promise<{ ok: boolean; oldPath: string; newPath: string; name: string }> {
+  const trimmed = newName.trim();
+  if (!trimmed || trimmed === "." || trimmed === ".." || /[/\\\0]/.test(trimmed)) {
+    throw new Error("无效的文件名（不能包含 / \\ 或为空）");
+  }
+  const oldPath = expandLocalPath(inputPath);
+  const parentDir = path.dirname(oldPath);
+  const newPath = path.join(parentDir, trimmed);
+  if (newPath === oldPath) {
+    return { ok: true, oldPath, newPath, name: trimmed };
+  }
+  try {
+    await fs.lstat(newPath);
+    throw new Error(`目标名称已存在：${trimmed}`);
+  } catch (err) {
+    if (err instanceof Error && err.message.startsWith("目标名称已存在")) throw err;
+  }
+  await fs.rename(oldPath, newPath);
+  return { ok: true, oldPath, newPath, name: trimmed };
 }
