@@ -1656,7 +1656,7 @@ body {
 .nb-out-html th { background: var(--bg-3); }
 .nb-out-html tr:nth-child(even) td { background: color-mix(in srgb, var(--bg-3) 40%, transparent); }
 
-/* Plot Image Card: zero extra margin, floating hover actions, real inline zoom + lightbox */
+/* Plot Image Card: zero extra margin, floating hover actions, exact-pixel inline zoom + lightbox */
 .nb-img-card {
   position: relative;
   display: inline-block;
@@ -1676,25 +1676,51 @@ body {
 
 .nb-img-viewport {
   max-width: 100%;
+  max-height: 72vh;
   overflow: auto;
   line-height: 0;
+  background: #ffffff;
+  scrollbar-width: auto;
+  scrollbar-color: rgba(120, 130, 150, 0.72) rgba(20, 22, 28, 0.12);
+}
+
+.nb-img-viewport::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+
+.nb-img-viewport::-webkit-scrollbar-track {
+  background: rgba(20, 22, 28, 0.1);
+}
+
+.nb-img-viewport::-webkit-scrollbar-thumb {
+  background: rgba(100, 112, 132, 0.72);
+  border-radius: 5px;
+  border: 2px solid transparent;
+  background-clip: content-box;
+}
+
+.nb-img-viewport::-webkit-scrollbar-thumb:hover {
+  background: rgba(75, 88, 110, 0.92);
+  border: 2px solid transparent;
+  background-clip: content-box;
 }
 
 .nb-img-toolbar {
   position: absolute;
   top: 6px;
-  right: 6px;
+  right: 12px;
   display: flex;
   align-items: center;
   gap: 3px;
   padding: 2px 3px;
   border-radius: 6px;
-  background: rgba(17, 19, 24, 0.82);
+  background: rgba(17, 19, 24, 0.84);
   backdrop-filter: blur(4px);
   opacity: 0;
   pointer-events: none;
   transition: opacity 0.14s ease;
-  z-index: 3;
+  z-index: 4;
 }
 
 .nb-img-card:hover .nb-img-toolbar,
@@ -1717,7 +1743,7 @@ body {
 }
 
 .nb-img-zoom-pct {
-  min-width: 38px;
+  min-width: 40px;
   text-align: center;
   font-family: var(--font-mono);
   font-size: 10.5px;
@@ -1731,12 +1757,19 @@ body {
   height: auto;
   display: block;
   cursor: zoom-in;
+  user-select: none;
+  -webkit-user-drag: none;
 }
 
 .nb-img-card.zoomed .nb-out-img {
   max-width: none;
   max-height: none;
-  cursor: zoom-out;
+  cursor: grab;
+}
+
+.nb-img-card.zoomed .nb-out-img.panning,
+.ft-lightbox-stage img.panning {
+  cursor: grabbing;
 }
 
 /* Fullscreen Image Lightbox */
@@ -1746,7 +1779,7 @@ body {
   z-index: 140;
   display: none;
   flex-direction: column;
-  background: rgba(8, 10, 14, 0.9);
+  background: rgba(8, 10, 14, 0.92);
   backdrop-filter: blur(6px);
 }
 
@@ -1760,7 +1793,7 @@ body {
   justify-content: space-between;
   gap: 8px;
   padding: 8px 14px;
-  background: rgba(18, 20, 26, 0.94);
+  background: rgba(18, 20, 26, 0.96);
   border-bottom: 1px solid var(--border-2);
   flex-shrink: 0;
 }
@@ -1771,22 +1804,56 @@ body {
   gap: 5px;
 }
 
+.ft-lightbox-hint {
+  font-size: 11px;
+  color: var(--fg-3);
+  margin-left: 6px;
+  white-space: nowrap;
+}
+
 .ft-lightbox-stage {
   flex: 1;
   min-height: 0;
   overflow: auto;
-  display: flex;
-  align-items: flex-start;
-  justify-content: center;
+  display: block;
+  text-align: center;
   padding: 20px;
+  box-sizing: border-box;
+  scrollbar-width: auto;
+  scrollbar-color: rgba(155, 165, 185, 0.72) rgba(255, 255, 255, 0.08);
+}
+
+.ft-lightbox-stage::-webkit-scrollbar {
+  width: 11px;
+  height: 11px;
+}
+
+.ft-lightbox-stage::-webkit-scrollbar-track {
+  background: rgba(255, 255, 255, 0.06);
+}
+
+.ft-lightbox-stage::-webkit-scrollbar-thumb {
+  background: rgba(155, 165, 185, 0.65);
+  border-radius: 6px;
+  border: 2px solid transparent;
+  background-clip: content-box;
+}
+
+.ft-lightbox-stage::-webkit-scrollbar-thumb:hover {
+  background: rgba(190, 200, 220, 0.9);
+  border: 2px solid transparent;
+  background-clip: content-box;
 }
 
 .ft-lightbox-stage img {
   background: #ffffff;
   border-radius: 6px;
   box-shadow: 0 12px 40px rgba(0, 0, 0, 0.55);
-  display: block;
-  margin: auto;
+  display: inline-block;
+  vertical-align: middle;
+  user-select: none;
+  -webkit-user-drag: none;
+  cursor: grab;
 }
 
 .nb-add-footer {

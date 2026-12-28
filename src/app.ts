@@ -512,7 +512,14 @@ const nbCellTimings = new Map<number, NbCellTiming>();
 let nbLiveTimer: number | null = null;
 const nbEditingMdCells = new Set<number>();
 const nbImageZoomPct = new Map<string, number>();
-let imgLightboxState: { imgKey: string; base64: string; mimeType: string; zoomPct: number } | null = null;
+const nbImageBaseW = new Map<string, number>();
+let imgLightboxState: {
+  imgKey: string;
+  base64: string;
+  mimeType: string;
+  zoomPct: number;
+  baseW: number;
+} | null = null;
 const nbImageStore = new Map<string, { base64: string; mimeType: string }>();
 let pythonEnvs: PythonEnvInfo[] = [];
 let pythonEnvsKey = "";
@@ -2772,6 +2779,7 @@ function clearPreviewState(): void {
   stopNbLiveTimer();
   nbEditingMdCells.clear();
   nbImageZoomPct.clear();
+  nbImageBaseW.clear();
   nbImageStore.clear();
 }
 
@@ -3353,6 +3361,7 @@ async function openPreview(filePath: string): Promise<void> {
   stopNbLiveTimer();
   nbEditingMdCells.clear();
   nbImageZoomPct.clear();
+  nbImageBaseW.clear();
   nbImageStore.clear();
   pdfScale = 1.1;
 
@@ -4843,7 +4852,12 @@ function renderNotebookOutput(out: NotebookOutput, cellIdx: number, outIdx: numb
       nbImageStore.set(imgKey, { base64: b64, mimeType: mime });
       const zoomPct = nbImageZoomPct.get(imgKey) ?? 100;
       const isZoomed = zoomPct !== 100;
-      const imgStyle = isZoomed ? `style="width:${zoomPct}%;max-width:none;max-height:none"` : "";
+      const cachedBaseW = nbImageBaseW.get(imgKey);
+      const imgStyle = isZoomed
+        ? cachedBaseW
+          ? `style="width:${Math.max(80, Math.round((cachedBaseW * zoomPct) / 100))}px;height:auto;max-width:none;max-height:none"`
+          : `style="width:${zoomPct}%;height:auto;max-width:none;max-height:none"`
+        : "";
       return `
         <div class="nb-img-card ${isZoomed ? "zoomed" : ""}" data-nb-img-card="${escapeHtml(imgKey)}">
           <div class="nb-img-toolbar">
@@ -4852,21 +4866,21 @@ function renderNotebookOutput(out: NotebookOutput, cellIdx: number, outIdx: numb
             )}" title="复制高清图片到系统剪贴板">📋 复制</button>
             <button class="btn btn-xs" data-action="nb-zoom-out" data-img-key="${escapeHtml(
               imgKey
-            )}" title="缩小图片">−</button>
+            )}" title="缩小图片 (⌘/Ctrl+滚轮)">−</button>
             <button class="btn btn-xs nb-img-zoom-pct" data-action="nb-zoom-reset" data-img-key="${escapeHtml(
               imgKey
             )}" title="还原 100%">${zoomPct}%</button>
             <button class="btn btn-xs" data-action="nb-zoom-in" data-img-key="${escapeHtml(
               imgKey
-            )}" title="放大图片">+</button>
+            )}" title="放大图片 (⌘/Ctrl+滚轮)">+</button>
             <button class="btn btn-xs" data-action="nb-img-lightbox" data-img-key="${escapeHtml(
               imgKey
-            )}" title="全屏放大查看">⤢</button>
+            )}" title="全屏查看（支持滚轮缩放与拖拽平移）">⤢</button>
           </div>
           <div class="nb-img-viewport">
-            <img class="nb-out-img" data-action="nb-img-lightbox" data-img-key="${escapeHtml(
+            <img class="nb-out-img" data-nb-img-el="${escapeHtml(
               imgKey
-            )}" ${imgStyle} src="data:${mime};base64,${escapeHtml(b64)}" />
+            )}" title="双击全屏查看 · ⌘/Ctrl+滚轮缩放 · 放大后可拖动平移" ${imgStyle} src="data:${mime};base64,${escapeHtml(b64)}" />
           </div>
         </div>
       `;
@@ -6651,6 +6665,77 @@ function closeImgLightbox(): void {
   }
 }
 
+function applyLightboxZoomInPlace(
+  nextPct: number,
+  anchorClientX?: number,
+  anchorClientY?: number
+): void {
+  if (!imgLightboxState) return;
+  const stage = document.getElementById("ft-lightbox-stage");
+  const img = document.getElementById("ft-lightbox-img") as HTMLImageElement | null;
+  const pctEl = document.getElementById("ft-lightbox-pct");
+  if (!stage || !img) return;
+
+  // Measure fit base width once if not captured yet
+  if (imgLightboxState.baseW <= 0) {
+    const curW = img.getBoundingClientRect().width;
+    imgLightboxState.baseW = curW > 20 ? curW : img.naturalWidth || Math.max(320, stage.clientWidth - 40);
+  }
+
+  const prevW = img.getBoundingClientRect().width || imgLightboxState.baseW;
+  const prevH = img.getBoundingClientRect().height || 1;
+  const stageRect = stage.getBoundingClientRect();
+  const relX =
+    anchorClientX !== undefined
+      ? (stage.scrollLeft + (anchorClientX - stageRect.left)) / Math.max(1, stage.scrollWidth)
+      : 0.5;
+  const relY =
+    anchorClientY !== undefined
+      ? (stage.scrollTop + (anchorClientY - stageRect.top)) / Math.max(1, stage.scrollHeight)
+      : 0.5;
+
+  if (nextPct === 0) {
+    imgLightboxState.zoomPct = 0;
+    img.style.width = "auto";
+    img.style.height = "auto";
+    img.style.maxWidth = "100%";
+    img.style.maxHeight = "100%";
+    if (pctEl) pctEl.textContent = "适应";
+    stage.scrollLeft = 0;
+    stage.scrollTop = 0;
+    requestAnimationFrame(() => {
+      if (imgLightboxState && imgLightboxState.zoomPct === 0) {
+        const w = img.getBoundingClientRect().width;
+        if (w > 20) imgLightboxState.baseW = w;
+      }
+    });
+    return;
+  }
+
+  const clamped = Math.max(25, Math.min(500, Math.round(nextPct)));
+  imgLightboxState.zoomPct = clamped;
+  const targetW = Math.max(80, Math.round((imgLightboxState.baseW * clamped) / 100));
+  img.style.maxWidth = "none";
+  img.style.maxHeight = "none";
+  img.style.width = `${targetW}px`;
+  img.style.height = "auto";
+  if (pctEl) pctEl.textContent = `${clamped}%`;
+
+  // Keep cursor/center anchored after zoom
+  if (prevW > 0 && prevH > 0) {
+    const targetLeft =
+      anchorClientX !== undefined
+        ? relX * stage.scrollWidth - (anchorClientX - stageRect.left)
+        : (stage.scrollWidth - stage.clientWidth) * 0.5;
+    const targetTop =
+      anchorClientY !== undefined
+        ? relY * stage.scrollHeight - (anchorClientY - stageRect.top)
+        : (stage.scrollHeight - stage.clientHeight) * 0.5;
+    stage.scrollLeft = Math.max(0, targetLeft);
+    stage.scrollTop = Math.max(0, targetTop);
+  }
+}
+
 function renderImgLightbox(): void {
   const lb = document.getElementById("ft-img-lightbox");
   if (!lb) return;
@@ -6660,20 +6745,16 @@ function renderImgLightbox(): void {
     return;
   }
   const st = imgLightboxState;
-  const imgStyle =
-    st.zoomPct === 0
-      ? "max-width:100%;max-height:100%;width:auto;height:auto"
-      : `width:${st.zoomPct}%;max-width:none;max-height:none;height:auto`;
-  const pctLabel = st.zoomPct === 0 ? "适应" : `${st.zoomPct}%`;
   lb.innerHTML = `
     <div class="ft-lightbox-bar">
       <div class="ft-lightbox-controls">
         <button class="btn btn-xs" data-action="lb-zoom-out" title="缩小">−</button>
-        <button class="btn btn-xs nb-img-zoom-pct" data-action="lb-zoom-fit" title="适应窗口">${pctLabel}</button>
+        <button class="btn btn-xs nb-img-zoom-pct" id="ft-lightbox-pct" data-action="lb-zoom-fit" title="还原适应窗口">适应</button>
         <button class="btn btn-xs" data-action="lb-zoom-in" title="放大">+</button>
-        <button class="btn btn-xs" data-action="lb-zoom-100" title="100% 满宽">100%</button>
+        <button class="btn btn-xs" data-action="lb-zoom-100" title="100%">100%</button>
         <button class="btn btn-xs" data-action="lb-zoom-150" title="150%">150%</button>
         <button class="btn btn-xs" data-action="lb-zoom-200" title="200%">200%</button>
+        <span class="ft-lightbox-hint">滚轮缩放 · 拖拽平移 · Esc 关闭</span>
       </div>
       <div class="ft-lightbox-controls">
         <button class="btn btn-xs" data-action="nb-copy-img" data-img-key="${escapeHtml(
@@ -6683,34 +6764,98 @@ function renderImgLightbox(): void {
       </div>
     </div>
     <div class="ft-lightbox-stage" id="ft-lightbox-stage">
-      <img style="${imgStyle}" src="data:${st.mimeType};base64,${escapeHtml(st.base64)}" />
+      <img id="ft-lightbox-img" style="max-width:100%;max-height:100%;width:auto;height:auto" src="data:${st.mimeType};base64,${escapeHtml(st.base64)}" />
     </div>
   `;
   lb.classList.add("open");
+  requestAnimationFrame(() => {
+    const img = document.getElementById("ft-lightbox-img") as HTMLImageElement | null;
+    if (img && imgLightboxState) {
+      const capture = () => {
+        if (!imgLightboxState) return;
+        const w = img.getBoundingClientRect().width;
+        if (w > 20) imgLightboxState.baseW = w;
+      };
+      if (img.complete) capture();
+      else img.addEventListener("load", capture, { once: true });
+    }
+  });
 }
 
-function updateInlineNbImageZoom(imgKey: string, nextPct: number): void {
-  const clamped = Math.max(40, Math.min(350, Math.round(nextPct)));
+function updateInlineNbImageZoom(
+  imgKey: string,
+  nextPct: number,
+  anchorClientX?: number,
+  anchorClientY?: number
+): void {
+  const clamped = Math.max(25, Math.min(400, Math.round(nextPct)));
   if (clamped === 100) nbImageZoomPct.delete(imgKey);
   else nbImageZoomPct.set(imgKey, clamped);
 
   const cards = document.querySelectorAll<HTMLElement>("[data-nb-img-card]");
   for (const card of cards) {
     if (card.dataset.nbImgCard !== imgKey) continue;
+    const viewport = card.querySelector<HTMLElement>(".nb-img-viewport");
+    const img = card.querySelector<HTMLImageElement>(".nb-out-img");
+    const pctBtn = card.querySelector<HTMLElement>(".nb-img-zoom-pct");
+    if (!img) continue;
+
+    // Capture true 100% rendered base width before first zoom so + always grows and - always shrinks!
+    let baseW = nbImageBaseW.get(imgKey);
+    if (!baseW || baseW < 20) {
+      const curPct = nbImageZoomPct.get(imgKey) ?? 100;
+      const curW = img.getBoundingClientRect().width;
+      if (curW > 20) {
+        baseW = Math.round(curW / ((card.classList.contains("zoomed") ? curPct : 100) / 100));
+        nbImageBaseW.set(imgKey, baseW);
+      } else {
+        baseW = img.naturalWidth || 480;
+        nbImageBaseW.set(imgKey, baseW);
+      }
+    }
+
+    const vpRect = viewport?.getBoundingClientRect();
+    const relX =
+      viewport && vpRect && anchorClientX !== undefined
+        ? (viewport.scrollLeft + (anchorClientX - vpRect.left)) / Math.max(1, viewport.scrollWidth)
+        : 0.5;
+    const relY =
+      viewport && vpRect && anchorClientY !== undefined
+        ? (viewport.scrollTop + (anchorClientY - vpRect.top)) / Math.max(1, viewport.scrollHeight)
+        : 0.5;
+
     const isZoomed = clamped !== 100;
     card.classList.toggle("zoomed", isZoomed);
-    const pctBtn = card.querySelector<HTMLElement>(".nb-img-zoom-pct");
     if (pctBtn) pctBtn.textContent = `${clamped}%`;
-    const img = card.querySelector<HTMLImageElement>(".nb-out-img");
-    if (img) {
-      if (isZoomed) {
-        img.style.width = `${clamped}%`;
-        img.style.maxWidth = "none";
-        img.style.maxHeight = "none";
-      } else {
-        img.style.width = "";
-        img.style.maxWidth = "";
-        img.style.maxHeight = "";
+
+    if (isZoomed) {
+      const targetW = Math.max(80, Math.round((baseW * clamped) / 100));
+      img.style.width = `${targetW}px`;
+      img.style.height = "auto";
+      img.style.maxWidth = "none";
+      img.style.maxHeight = "none";
+      if (viewport && vpRect) {
+        viewport.scrollLeft = Math.max(
+          0,
+          anchorClientX !== undefined
+            ? relX * viewport.scrollWidth - (anchorClientX - vpRect.left)
+            : (viewport.scrollWidth - viewport.clientWidth) * 0.5
+        );
+        viewport.scrollTop = Math.max(
+          0,
+          anchorClientY !== undefined
+            ? relY * viewport.scrollHeight - (anchorClientY - vpRect.top)
+            : 0
+        );
+      }
+    } else {
+      img.style.width = "";
+      img.style.height = "";
+      img.style.maxWidth = "";
+      img.style.maxHeight = "";
+      if (viewport) {
+        viewport.scrollLeft = 0;
+        viewport.scrollTop = 0;
       }
     }
   }
@@ -8593,7 +8738,13 @@ function bindEvents(): void {
           const key = actionEl.dataset.imgKey;
           const entry = key ? nbImageStore.get(key) : undefined;
           if (key && entry) {
-            imgLightboxState = { imgKey: key, base64: entry.base64, mimeType: entry.mimeType, zoomPct: 0 };
+            imgLightboxState = {
+              imgKey: key,
+              base64: entry.base64,
+              mimeType: entry.mimeType,
+              zoomPct: 0,
+              baseW: 0,
+            };
             renderImgLightbox();
           }
           return;
@@ -8602,42 +8753,28 @@ function bindEvents(): void {
           closeImgLightbox();
           return;
         case "lb-zoom-fit":
-          if (imgLightboxState) {
-            imgLightboxState.zoomPct = 0;
-            renderImgLightbox();
-          }
+          applyLightboxZoomInPlace(0);
           return;
         case "lb-zoom-in":
           if (imgLightboxState) {
             const cur = imgLightboxState.zoomPct === 0 ? 100 : imgLightboxState.zoomPct;
-            imgLightboxState.zoomPct = Math.min(350, cur + 25);
-            renderImgLightbox();
+            applyLightboxZoomInPlace(cur + 25);
           }
           return;
         case "lb-zoom-out":
           if (imgLightboxState) {
             const cur = imgLightboxState.zoomPct === 0 ? 100 : imgLightboxState.zoomPct;
-            imgLightboxState.zoomPct = Math.max(40, cur - 25);
-            renderImgLightbox();
+            applyLightboxZoomInPlace(cur - 25);
           }
           return;
         case "lb-zoom-100":
-          if (imgLightboxState) {
-            imgLightboxState.zoomPct = 100;
-            renderImgLightbox();
-          }
+          applyLightboxZoomInPlace(100);
           return;
         case "lb-zoom-150":
-          if (imgLightboxState) {
-            imgLightboxState.zoomPct = 150;
-            renderImgLightbox();
-          }
+          applyLightboxZoomInPlace(150);
           return;
         case "lb-zoom-200":
-          if (imgLightboxState) {
-            imgLightboxState.zoomPct = 200;
-            renderImgLightbox();
-          }
+          applyLightboxZoomInPlace(200);
           return;
         case "nb-toggle-md-edit": {
           const idx = Number(actionEl.dataset.idx);
@@ -9296,12 +9433,48 @@ function bindEvents(): void {
     }
   });
 
+  rootEl.addEventListener("dblclick", (ev) => {
+    const imgEl = (ev.target as HTMLElement | null)?.closest<HTMLElement>("[data-nb-img-el]");
+    if (!imgEl || !imgEl.dataset.nbImgEl) return;
+    const key = imgEl.dataset.nbImgEl;
+    const entry = nbImageStore.get(key);
+    if (!entry) return;
+    imgLightboxState = {
+      imgKey: key,
+      base64: entry.base64,
+      mimeType: entry.mimeType,
+      zoomPct: 0,
+      baseW: 0,
+    };
+    renderImgLightbox();
+  });
+
   rootEl.addEventListener(
     "wheel",
     (ev) => {
-      const strip = (ev.target as HTMLElement | null)?.closest<HTMLElement>(
-        ".wb-tabs-left, .ft-inst-tabs"
-      );
+      const target = ev.target as HTMLElement | null;
+      // 1. Mouse wheel zoom inside fullscreen image lightbox (Shift+wheel scrolls horizontally)
+      if (imgLightboxState && target?.closest("#ft-lightbox-stage")) {
+        if (ev.shiftKey) return;
+        ev.preventDefault();
+        const cur = imgLightboxState.zoomPct === 0 ? 100 : imgLightboxState.zoomPct;
+        const step = ev.ctrlKey ? -ev.deltaY * 1.4 : ev.deltaY < 0 ? 18 : -18;
+        applyLightboxZoomInPlace(cur + step, ev.clientX, ev.clientY);
+        return;
+      }
+
+      // 2. Inline notebook image zoom on Ctrl/Cmd+wheel or trackpad pinch
+      const nbCard = target?.closest<HTMLElement>("[data-nb-img-card]");
+      if (nbCard && nbCard.dataset.nbImgCard && (ev.ctrlKey || ev.metaKey)) {
+        ev.preventDefault();
+        const key = nbCard.dataset.nbImgCard;
+        const cur = nbImageZoomPct.get(key) ?? 100;
+        const step = Math.abs(ev.deltaY) < 40 ? -ev.deltaY * 1.5 : ev.deltaY < 0 ? 20 : -20;
+        updateInlineNbImageZoom(key, cur + step, ev.clientX, ev.clientY);
+        return;
+      }
+
+      const strip = target?.closest<HTMLElement>(".wb-tabs-left, .ft-inst-tabs");
       if (!strip || strip.scrollWidth <= strip.clientWidth + 1) return;
       const delta = Math.abs(ev.deltaX) > Math.abs(ev.deltaY) ? ev.deltaX : ev.deltaY;
       if (delta !== 0) {
@@ -9312,8 +9485,53 @@ function bindEvents(): void {
     { passive: false }
   );
 
+  // Smooth click-and-drag panning on zoomed notebook images and fullscreen lightbox images
+  let imgPanState: {
+    container: HTMLElement;
+    imgEl: HTMLElement;
+    startX: number;
+    startY: number;
+    startLeft: number;
+    startTop: number;
+  } | null = null;
+
   document.addEventListener("mousedown", (ev) => {
     const target = ev.target as HTMLElement | null;
+    if (ev.button === 0 && target) {
+      if (target.id === "ft-lightbox-img") {
+        const stage = document.getElementById("ft-lightbox-stage");
+        if (stage && (stage.scrollWidth > stage.clientWidth + 2 || stage.scrollHeight > stage.clientHeight + 2)) {
+          ev.preventDefault();
+          target.classList.add("panning");
+          imgPanState = {
+            container: stage,
+            imgEl: target,
+            startX: ev.clientX,
+            startY: ev.clientY,
+            startLeft: stage.scrollLeft,
+            startTop: stage.scrollTop,
+          };
+          return;
+        }
+      }
+      if (target.classList.contains("nb-out-img")) {
+        const card = target.closest<HTMLElement>(".nb-img-card.zoomed");
+        const vp = card?.querySelector<HTMLElement>(".nb-img-viewport");
+        if (vp && (vp.scrollWidth > vp.clientWidth + 2 || vp.scrollHeight > vp.clientHeight + 2)) {
+          ev.preventDefault();
+          target.classList.add("panning");
+          imgPanState = {
+            container: vp,
+            imgEl: target,
+            startX: ev.clientX,
+            startY: ev.clientY,
+            startLeft: vp.scrollLeft,
+            startTop: vp.scrollTop,
+          };
+          return;
+        }
+      }
+    }
     if (ctxMenuState && (!target || !target.closest("#ft-ctx-menu"))) {
       closeContextMenu();
     }
@@ -9333,11 +9551,29 @@ function bindEvents(): void {
       closeArchiveModal();
     }
     if (imgLightboxState && target && target.id === "ft-lightbox-stage") {
-      closeImgLightbox();
+      // Ignore clicks on the horizontal or vertical scrollbar tracks!
+      const rect = target.getBoundingClientRect();
+      const clickedScrollbar =
+        ev.clientX >= rect.left + target.clientWidth || ev.clientY >= rect.top + target.clientHeight;
+      if (!clickedScrollbar) {
+        closeImgLightbox();
+      }
     }
     if (updateModalOpen && !updateApplying && target && target.id === "ft-update-modal") {
       closeUpdateModal();
     }
+  });
+
+  document.addEventListener("mousemove", (ev) => {
+    if (!imgPanState) return;
+    imgPanState.container.scrollLeft = imgPanState.startLeft - (ev.clientX - imgPanState.startX);
+    imgPanState.container.scrollTop = imgPanState.startTop - (ev.clientY - imgPanState.startY);
+  });
+
+  document.addEventListener("mouseup", () => {
+    if (!imgPanState) return;
+    imgPanState.imgEl.classList.remove("panning");
+    imgPanState = null;
   });
 
   document.addEventListener("keydown", (ev) => {
