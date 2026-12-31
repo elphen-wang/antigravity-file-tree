@@ -26,6 +26,24 @@ async function buildApp() {
     path.join(rootDir, "node_modules/@xterm/xterm/css/xterm.css"),
     "utf8"
   );
+  // Inline KaTeX CSS with embedded WOFF2 data-URI fonts (100% offline & strict-CSP safe)
+  const katexDir = path.join(rootDir, "node_modules/katex/dist");
+  const katexRawCss = await fs.readFile(path.join(katexDir, "katex.min.css"), "utf8");
+  const woff2Cache = new Map();
+  const katexFontsDir = path.join(katexDir, "fonts");
+  for (const fn of await fs.readdir(katexFontsDir)) {
+    if (fn.endsWith(".woff2")) {
+      const b64 = (await fs.readFile(path.join(katexFontsDir, fn))).toString("base64");
+      woff2Cache.set(fn, `data:font/woff2;base64,${b64}`);
+    }
+  }
+  const katexCss = katexRawCss
+    // Drop legacy woff/ttf fallbacks so only compact modern woff2 fonts are embedded
+    .replace(/,url\(fonts\/[^)]+\.(?:woff|ttf)\)\s*format\("[^"]+"\)/g, "")
+    .replace(/url\(fonts\/([^)]+\.woff2)\)/g, (m, fn) => {
+      const uri = woff2Cache.get(fn);
+      return uri ? `url(${uri})` : m;
+    });
   const appCss = await fs.readFile(path.join(rootDir, "src/app.css"), "utf8");
 
   const html = `<!DOCTYPE html>
@@ -36,6 +54,7 @@ async function buildApp() {
 <title>File Tree</title>
 <style>
 ${xtermCss}
+${katexCss}
 ${appCss}
 </style>
 </head>

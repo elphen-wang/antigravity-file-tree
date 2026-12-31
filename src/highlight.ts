@@ -1,3 +1,5 @@
+import katex from "katex";
+
 export function escapeHtml(str: string): string {
   return str
     .replace(/&/g, "&amp;")
@@ -188,37 +190,33 @@ export function renderAnsiSafe(raw: string): string {
   return out;
 }
 
-const LATEX_SYMBOLS: Record<string, string> = {
-  "\\alpha": "α", "\\beta": "β", "\\gamma": "γ", "\\delta": "δ", "\\epsilon": "ϵ",
-  "\\varepsilon": "ε", "\\zeta": "ζ", "\\eta": "η", "\\theta": "θ", "\\iota": "ι",
-  "\\kappa": "κ", "\\lambda": "λ", "\\mu": "μ", "\\nu": "ν", "\\xi": "ξ",
-  "\\pi": "π", "\\rho": "ρ", "\\sigma": "σ", "\\tau": "τ", "\\upsilon": "υ",
-  "\\phi": "ϕ", "\\varphi": "φ", "\\chi": "χ", "\\psi": "ψ", "\\omega": "ω",
-  "\\Gamma": "Γ", "\\Delta": "Δ", "\\Theta": "Θ", "\\Lambda": "Λ", "\\Xi": "Ξ",
-  "\\Pi": "Π", "\\Sigma": "Σ", "\\Phi": "Φ", "\\Psi": "Ψ", "\\Omega": "Ω",
-  "\\times": "×", "\\cdot": "·", "\\pm": "±", "\\mp": "∓", "\\approx": "≈",
-  "\\neq": "≠", "\\ne": "≠", "\\le": "≤", "\\leq": "≤", "\\ge": "≥", "\\geq": "≥",
-  "\\infty": "∞", "\\partial": "∂", "\\nabla": "∇", "\\sum": "∑", "\\prod": "∏",
-  "\\int": "∫", "\\to": "→", "\\rightarrow": "→", "\\leftarrow": "←",
-  "\\Rightarrow": "⇒", "\\Leftrightarrow": "⇔", "\\in": "∈", "\\notin": "∉",
-  "\\subset": "⊂", "\\subseteq": "⊆", "\\cup": "∪", "\\cap": "∩",
-  "\\propto": "∝", "\\sim": "∼", "\\equiv": "≡", "\\hbar": "ℏ", "\\ell": "ℓ",
-  "\\ldots": "…", "\\cdots": "⋯", "\\quad": "  ", "\\,": " ", "\\;": " ",
+const KATEX_MACROS: Record<string, string> = {
+  "\\bm": "\\boldsymbol{#1}",
+  "\\dd": "\\mathrm{d}",
+  "\\dif": "\\mathrm{d}",
+  "\\abs": "\\left|#1\\right|",
+  "\\norm": "\\left\\|#1\\right\\|",
+  "\\bra": "\\left\\langle#1\\right|",
+  "\\ket": "\\left|#1\\right\\rangle",
+  "\\braket": "\\left\\langle#1\\right\\rangle",
+  "\\Tr": "\\operatorname{Tr}",
+  "\\tr": "\\operatorname{tr}",
 };
 
-function formatLatexMath(rawTex: string): string {
-  let s = escapeHtml(rawTex.trim());
-  s = s.replace(/\\text\{([^}]*)\}/g, '<span class="math-text">$1</span>');
-  s = s.replace(/\\mathrm\{([^}]*)\}/g, '<span class="math-text">$1</span>');
-  s = s.replace(/\\mathbf\{([^}]*)\}/g, "<strong>$1</strong>");
-  s = s.replace(/\\frac\{([^}]*)\}\{([^}]*)\}/g, '<span class="math-frac"><span>$1</span><span>$2</span></span>');
-  s = s.replace(/\\sqrt\{([^}]*)\}/g, "√($1)");
-  s = s.replace(/\\[A-Za-z]+|\\[,;]/g, (m) => LATEX_SYMBOLS[m] ?? m);
-  s = s.replace(/_\{([^}]*)\}/g, "<sub>$1</sub>");
-  s = s.replace(/\^\{([^}]*)\}/g, "<sup>$1</sup>");
-  s = s.replace(/_([A-Za-z0-9])/g, "<sub>$1</sub>");
-  s = s.replace(/\^([A-Za-z0-9])/g, "<sup>$1</sup>");
-  return s;
+function renderLatexMath(rawTex: string, displayMode: boolean): string {
+  const tex = rawTex.trim();
+  if (!tex) return "";
+  try {
+    return katex.renderToString(tex, {
+      displayMode,
+      throwOnError: false,
+      strict: false,
+      trust: false,
+      macros: { ...KATEX_MACROS },
+    });
+  } catch {
+    return `<code>${escapeHtml(tex)}</code>`;
+  }
 }
 
 function renderInlineMarkdown(raw: string): string {
@@ -229,9 +227,32 @@ function renderInlineMarkdown(raw: string): string {
     return `\x00TOK${id}\x00`;
   };
 
+  // 1. Protect inline code first so `$` inside code spans is untouched
   let s = raw.replace(/`([^`]+)`/g, (_m, code: string) => stash(`<code>${escapeHtml(code)}</code>`));
-  s = s.replace(/\$([^$\n]+?)\$/g, (_m, tex: string) =>
-    stash(`<span class="math-inline">${formatLatexMath(tex)}</span>`)
+
+  // 2. Protect escaped literal \$ so prices like \$100 don't open math
+  s = s.replace(/\\\$/g, () => stash("$"));
+
+  // 3. Inline display math $$...$$ inside a single line
+  s = s.replace(/\$\$([^$\n]+?)\$\$/g, (_m, tex: string) =>
+    stash(`<span class="math-inline-display">${renderLatexMath(tex, true)}</span>`)
+  );
+
+  // 4. LaTeX inline \( ... \) and display \[ ... \]
+  s = s.replace(/\\\[([^\n]+?)\\\]/g, (_m, tex: string) =>
+    stash(`<span class="math-inline-display">${renderLatexMath(tex, true)}</span>`)
+  );
+  s = s.replace(/\\\(([^\n]+?)\\\)/g, (_m, tex: string) =>
+    stash(`<span class="math-inline">${renderLatexMath(tex, false)}</span>`)
+  );
+
+  // 5. Standard inline $...$ (avoid matching spaces right after opening $ or before closing $)
+  s = s.replace(/\$(?!\s)([^$\n]*?[^\s$\\])\$/g, (_m, tex: string) =>
+    stash(`<span class="math-inline">${renderLatexMath(tex, false)}</span>`)
+  );
+  // Single-character inline math like $j$, $t$, $0$, $\mu$
+  s = s.replace(/\$([^\s$\\])\$/g, (_m, tex: string) =>
+    stash(`<span class="math-inline">${renderLatexMath(tex, false)}</span>`)
   );
 
   s = escapeHtml(s)
@@ -253,7 +274,7 @@ export function renderMarkdownSafe(md: string): string {
   let inCode = false;
   let codeLang = "";
   let codeBuf: string[] = [];
-  let inMath = false;
+  let inMath: "$$" | "\\[" | null = null;
   let mathBuf: string[] = [];
   let listType: "ul" | "ol" | null = null;
   let tableRows: string[][] = [];
@@ -303,24 +324,43 @@ export function renderMarkdownSafe(md: string): string {
       continue;
     }
 
-    if (trimmed.startsWith("$$")) {
+    if (!inMath && trimmed.startsWith("$$")) {
       flushList();
       flushTable();
-      if (!inMath && trimmed.endsWith("$$") && trimmed.length > 4) {
-        out.push(`<div class="math-block">${formatLatexMath(trimmed.slice(2, -2))}</div>`);
+      if (trimmed.endsWith("$$") && trimmed.length > 4) {
+        out.push(`<div class="math-block">${renderLatexMath(trimmed.slice(2, -2), true)}</div>`);
         continue;
       }
-      if (!inMath) {
-        inMath = true;
-        mathBuf = trimmed.length > 2 ? [trimmed.slice(2)] : [];
-      } else {
-        inMath = false;
-        out.push(`<div class="math-block">${formatLatexMath(mathBuf.join(" "))}</div>`);
-        mathBuf = [];
+      inMath = "$$";
+      mathBuf = trimmed.length > 2 ? [trimmed.slice(2)] : [];
+      continue;
+    }
+    if (!inMath && trimmed.startsWith("\\[")) {
+      flushList();
+      flushTable();
+      if (trimmed.endsWith("\\]") && trimmed.length > 4) {
+        out.push(`<div class="math-block">${renderLatexMath(trimmed.slice(2, -2), true)}</div>`);
+        continue;
       }
+      inMath = "\\[";
+      mathBuf = trimmed.length > 2 ? [trimmed.slice(2)] : [];
       continue;
     }
     if (inMath) {
+      const closeTok = inMath === "$$" ? "$$" : "\\]";
+      if (trimmed === closeTok) {
+        out.push(`<div class="math-block">${renderLatexMath(mathBuf.join("\n"), true)}</div>`);
+        inMath = null;
+        mathBuf = [];
+        continue;
+      }
+      if (trimmed.endsWith(closeTok)) {
+        mathBuf.push(trimmed.slice(0, -closeTok.length));
+        out.push(`<div class="math-block">${renderLatexMath(mathBuf.join("\n"), true)}</div>`);
+        inMath = null;
+        mathBuf = [];
+        continue;
+      }
       mathBuf.push(raw);
       continue;
     }
@@ -403,6 +443,9 @@ export function renderMarkdownSafe(md: string): string {
 
   flushList();
   flushTable();
+  if (inMath && mathBuf.length > 0) {
+    out.push(`<div class="math-block">${renderLatexMath(mathBuf.join("\n"), true)}</div>`);
+  }
   if (inCode && codeBuf.length > 0) {
     const body = codeBuf.map((l) => highlightCodeLine(l, codeLang)).join("\n");
     out.push(`<pre class="md-pre"><code>${body}</code></pre>`);
